@@ -57,13 +57,15 @@ Wait until the Docker tab shows `gemini-unraid-manager` as started, then click t
 GEMINI.md generated at /workspace/GEMINI.md
 Gemini Unraid Manager is running (CLI: agy).
   Attach: docker exec -it gemini-unraid-manager tmux attach -t main
+  Remote: https://antigravity.google.com (select 'gemini-unraid-manager' in the instance switcher)
   Login: Antigravity CLI (agy) — open Console to complete Google sign-in once (or set GEMINI_API_KEY).
 ```
 
-## 4. Open the session
+## 4. Open the session (Console, SSH, or Remote Control)
 
-The active CLI (`gemini` or `agy`) runs inside a `tmux` session in the container. Any interactive shell in the container attaches to it automatically, so:
+The active CLI (`agy` or `gemini`) runs inside a `tmux` session in the container. Any interactive shell in the container attaches to it automatically, and with `AGENT_CLI=agy` (default) **Remote Control** is also started automatically:
 
+- **From any browser or phone (Remote Control):** Once signed in (step 5), open **[https://antigravity.google.com](https://antigravity.google.com)** with the same Google account and choose `gemini-unraid-manager` in the instance switcher. On mobile, add `antigravity.google.com` to your home screen as a PWA for push notifications when the agent asks for approval. (Set `REMOTE_CONTROL=false` to disable.)
 - **From the web UI:** Docker tab → click the container icon → **Console**.
 - **From your computer over SSH:**
   ```bash

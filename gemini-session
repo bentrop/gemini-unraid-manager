@@ -37,15 +37,16 @@ has_history() {
   fi
 }
 
-without_resume() {
-  local a
-  for a in "$@"; do [ "$a" = "$RESUME_FLAG" ] || printf '%s\n' "$a"; done
+without_flag() {
+  local flag="$1" a
+  shift
+  for a in "$@"; do [ "$a" = "$flag" ] || printf '%s\n' "$a"; done
 }
 
 while true; do
   run_args=("${args[@]}")
   if ! has_history; then
-    mapfile -t run_args < <(without_resume "${args[@]}")
+    mapfile -t run_args < <(without_flag "$RESUME_FLAG" "${args[@]}")
   fi
   started=$(date +%s)
   "$CLI" "${run_args[@]}"
@@ -62,10 +63,16 @@ while true; do
     break
   fi
   if [ "$fast_exits" -eq 2 ]; then
-    mapfile -t without < <(without_resume "${args[@]}")
+    mapfile -t without < <(without_flag "$RESUME_FLAG" "${args[@]}")
     if [ "${#without[@]}" -ne "${#args[@]}" ]; then
       args=("${without[@]}")
       echo "Dropping $RESUME_FLAG in case the previous session is what fails."
+    fi
+  elif [ "$fast_exits" -eq 3 ]; then
+    mapfile -t without < <(without_flag "--remote-control" "${args[@]}")
+    if [ "${#without[@]}" -ne "${#args[@]}" ]; then
+      args=("${without[@]}")
+      echo "Dropping --remote-control in case Remote Control failed to initialize."
     fi
   fi
   echo "$CLI exited (status $status). Restarting in 5 s (Ctrl-C for a shell)."

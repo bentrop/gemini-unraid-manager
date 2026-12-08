@@ -58,6 +58,7 @@ RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/generate-gemini-md.sh \
 # - GEMINI_FORCE_FILE_STORAGE=true: avoids Linux desktop keychain failures inside Docker for gemini-cli.
 # - NO_BROWSER=true: prevents headless browser-launch hangs.
 ENV AGENT_CLI=agy \
+    REMOTE_CONTROL=true \
     BROWSER=/usr/local/bin/xdg-open \
     GEMINI_FORCE_FILE_STORAGE=true \
     NO_BROWSER=true \

@@ -602,17 +602,17 @@ AGY_CFG="$TMP/agycfg"; mkdir -p "$AGY_CFG"
 run_agy_session() {
   : > "$TMP/session.log"
   PATH="$TMP/bin:$PATH" AGENT_CLI=agy AGY_CONFIG_DIR="$AGY_CFG" SESSION_LOG="$TMP/session.log" \
-    timeout 2 bash "$ROOT/gemini-session" --continue --model "Gemini 4" >/dev/null 2>&1 || true
+    timeout 2 bash "$ROOT/gemini-session" --continue --remote-control --model "Gemini 4" >/dev/null 2>&1 || true
   head -1 "$TMP/session.log"
 }
 first=$(run_agy_session)
-if [ "$first" = "--model Gemini 4" ]; then pass "agy no history: --continue dropped"; else fail "agy no history: got '$first'"; fi
+if [ "$first" = "--remote-control --model Gemini 4" ]; then pass "agy no history: --continue dropped, --remote-control kept"; else fail "agy no history: got '$first'"; fi
 mkdir -p "$AGY_CFG/cache" && echo '{}' > "$AGY_CFG/cache/last_conversations.json"
 first=$(run_agy_session)
-if [ "$first" = "--model Gemini 4" ]; then pass "agy empty {} cache: --continue dropped"; else fail "agy empty cache: got '$first'"; fi
+if [ "$first" = "--remote-control --model Gemini 4" ]; then pass "agy empty {} cache: --continue dropped"; else fail "agy empty cache: got '$first'"; fi
 echo '{"/workspace":"conv-1"}' > "$AGY_CFG/cache/last_conversations.json"
 first=$(run_agy_session)
-if [ "$first" = "--continue --model Gemini 4" ]; then pass "agy with history: --continue kept"; else fail "agy with history: got '$first'"; fi
+if [ "$first" = "--continue --remote-control --model Gemini 4" ]; then pass "agy with history: --continue and --remote-control kept"; else fail "agy with history: got '$first'"; fi
 
 # ── logs helper ──────────────────────────────────────────────────────────────
 echo "logs helper"

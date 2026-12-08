@@ -37,6 +37,9 @@ services:
       #   "agy"    -> Antigravity CLI (default; supports Google AI Pro/Ultra sign-in & API key)
       #   "gemini" -> Gemini CLI (@google/gemini-cli; for GEMINI_API_KEY, Vertex AI, or Enterprise)
       AGENT_CLI: agy
+      # Start Antigravity Remote Control automatically (access at https://antigravity.google.com).
+      # Set to "false" to disable (only applies when AGENT_CLI=agy).
+      REMOTE_CONTROL: "true"
       TZ: UTC
       # Optional response language (e.g. de, fr, es). Empty = English.
       GEMINI_LANG: ""

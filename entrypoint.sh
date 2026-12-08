@@ -3,6 +3,7 @@ set -euo pipefail
 
 SESSION="${TMUX_SESSION:-main}"
 CONTINUE="${CONTINUE:-true}"
+REMOTE_CONTROL="${REMOTE_CONTROL:-true}"
 export AGENT_CLI="${AGENT_CLI:-agy}"
 export HOST_HELPER_IMAGE="${HOST_HELPER_IMAGE:-alpine:3.21}"
 rm -f /tmp/login-url.txt 2>/dev/null || true
@@ -125,8 +126,15 @@ fi
 
 # ── Build CLI-specific launch arguments ──────────────────────────────────────
 ARGS=()
+RC_ACTIVE=false
 if [ "$AGENT_CLI" = "agy" ]; then
   [ "$CONTINUE" = "true" ] && ARGS+=(--continue)
+  case "$REMOTE_CONTROL" in
+    true|1|yes|on)
+      ARGS+=(--remote-control)
+      RC_ACTIVE=true
+      ;;
+  esac
   [ -n "${GEMINI_MODEL:-}" ] && ARGS+=(--model "$GEMINI_MODEL")
 else
   ARGS=(--approval-mode default)
@@ -148,6 +156,13 @@ fi
 
 echo "Gemini Unraid Manager is running (CLI: $AGENT_CLI)."
 echo "  Attach: docker exec -it \$(hostname) tmux attach -t $SESSION"
+if [ "$RC_ACTIVE" = true ]; then
+  echo "  Remote: https://antigravity.google.com (select '$(hostname)' in the instance switcher)"
+elif [ "$AGENT_CLI" = "agy" ]; then
+  echo "  Remote: Remote Control is disabled (set REMOTE_CONTROL=true to enable)"
+else
+  echo "  Remote: Remote Control requires AGENT_CLI=agy"
+fi
 gemini-login --status 2>/dev/null | sed 's/^/  /' || true
 
 # Keep the container alive without burning CPU. On stop, end the tmux server

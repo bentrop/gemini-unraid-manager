@@ -52,6 +52,7 @@ confirm, to fix things.
 - **Auto-discovery** — on every start, scans your Unraid server and writes a `GEMINI.md` with your storage topology, containers, VMs, plugins, User Scripts and network config
 - **Safe defaults** — boot drive read-only, no shares mounted, bridge networking. The user opts in to more access
 - **Defense in depth** — ships `disableYoloMode` + split Policy Engine rules (`unraid-manager-security.toml` refreshed on start + user-editable `unraid-manager-allow.toml`) for `gemini`, `toolPermission: "strict"` + permission lists for `agy`, and a dual-protocol `gemini-guard` hook (`BeforeTool` / `PreToolUse`) that protects both shell commands and file-write tools against catastrophic operations, guardrail self-tampering, and unprompted exfiltration
+- **Remote Control** — enabled by default for `agy` (`REMOTE_CONTROL=true`); steer your Unraid session and approve prompts from any desktop or phone browser at [antigravity.google.com](https://antigravity.google.com) (installable as a mobile PWA with push notifications)
 - **Persistent sessions** — tmux keeps the session alive across disconnects; the CLI is restarted if it exits; `--resume` (`gemini`) or `--continue` (`agy`) resumes the last session
 - **GUI-aware** — instructed to keep changes manageable through Unraid's web UI (dockerMan templates, Compose stacks, VM XML, persistence model)
 - **Multi-filesystem** — detects ZFS pools, btrfs pools, XFS, and the classic Unraid parity array
@@ -143,12 +144,13 @@ the agent naturally discovers and works with. They are not security boundaries.
 
 ## Attaching to the Session
 
-1. **Unraid web UI:** Docker tab → click the container → **Console**. The shell attaches to the active session automatically.
-2. **SSH from your computer:**
+1. **Browser or phone (Remote Control, `AGENT_CLI=agy`):** Enabled by default (`REMOTE_CONTROL=true`). Open **[https://antigravity.google.com](https://antigravity.google.com)** signed into the same Google account and pick `gemini-unraid-manager` from the instance switcher. On mobile, add `antigravity.google.com` to your home screen as a PWA for push notifications when approval is needed.
+2. **Unraid web UI:** Docker tab → click the container → **Console**. The shell attaches to the active session automatically.
+3. **SSH from your computer:**
    ```bash
    ssh -t root@<unraid-ip> docker exec -it gemini-unraid-manager bash
    ```
-3. **A host command** (`gemini-unraid`), see below.
+4. **A host command** (`gemini-unraid`), see below.
 
 ### A host command
 
@@ -175,6 +177,7 @@ The `## Custom` section at the bottom of `/workspace/GEMINI.md` is yours. Add se
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `AGENT_CLI` | `agy` | Which CLI runs in tmux: `agy` (Antigravity CLI, default) or `gemini` (`@google/gemini-cli`) |
+| `REMOTE_CONTROL` | `true` | Start Antigravity Remote Control automatically (`--remote-control`, `https://antigravity.google.com`). Applies to `AGENT_CLI=agy` |
 | `TZ` | `UTC` | Timezone |
 | `TMUX_SESSION` | `main` | tmux session name |
 | `CONTINUE` | `true` | Resume last session on start (`--resume` for `gemini`, `--continue` for `agy`) |
