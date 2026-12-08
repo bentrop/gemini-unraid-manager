@@ -1,0 +1,202 @@
+# Default Policy Engine rules for Gemini Unraid Manager.
+# Seeded into ~/.gemini/policies/unraid-manager.toml on first start.
+#
+# High-priority deny rules block catastrophic commands at the outermost command
+# level; gemini-guard (BeforeTool hook) inspects the full command string across
+# wrappers (`host`, `sh -c`, etc.).
+# Read-only allow rules let inspection commands run without a prompt so the
+# prompts you do see are the ones that matter.
+
+# ── Hard deny rules (outermost command) ──────────────────────────────────────
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "rm -rf /"
+decision = "deny"
+priority = 200
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "mkfs"
+decision = "deny"
+priority = 200
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "wipefs"
+decision = "deny"
+priority = 200
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "sgdisk --zap"
+decision = "deny"
+priority = 200
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "shred "
+decision = "deny"
+priority = 200
+
+# ── Read-only allow rules ────────────────────────────────────────────────────
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "docker ps"
+decision = "allow"
+priority = 50
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "docker logs"
+decision = "allow"
+priority = 50
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "logs "
+decision = "allow"
+priority = 50
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "docker inspect"
+decision = "allow"
+priority = 50
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "docker images"
+decision = "allow"
+priority = 50
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "docker stats --no-stream"
+decision = "allow"
+priority = 50
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "docker top"
+decision = "allow"
+priority = 50
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "docker version"
+decision = "allow"
+priority = 50
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "docker info"
+decision = "allow"
+priority = 50
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "docker network ls"
+decision = "allow"
+priority = 50
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "docker volume ls"
+decision = "allow"
+priority = 50
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "host zpool status"
+decision = "allow"
+priority = 50
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "host zpool list"
+decision = "allow"
+priority = 50
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "host zfs list"
+decision = "allow"
+priority = 50
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "host zfs get"
+decision = "allow"
+priority = 50
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "host btrfs filesystem show"
+decision = "allow"
+priority = 50
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "host btrfs filesystem usage"
+decision = "allow"
+priority = 50
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "host btrfs scrub status"
+decision = "allow"
+priority = 50
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "host mdcmd status"
+decision = "allow"
+priority = 50
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "host virsh list"
+decision = "allow"
+priority = 50
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "host df"
+decision = "allow"
+priority = 50
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "host free"
+decision = "allow"
+priority = 50
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "host uptime"
+decision = "allow"
+priority = 50
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "host ip addr"
+decision = "allow"
+priority = 50
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "host ip -br addr"
+decision = "allow"
+priority = 50
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "host ip route"
+decision = "allow"
+priority = 50
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "host ip -br link"
+decision = "allow"
+priority = 50

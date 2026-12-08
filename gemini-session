@@ -1,0 +1,73 @@
+#!/bin/bash
+# gemini-session — keeps Gemini CLI (`gemini`) or Antigravity CLI (`agy`)
+# running inside the tmux session.
+#
+# Selected via AGENT_CLI=gemini|agy (default: gemini).
+# When the CLI exits (crash, /quit, /exit, update), it is restarted after a
+# short pause so the session comes back on its own. Ctrl-C during the pause
+# drops to a shell instead. If it keeps exiting right away, the resume flag
+# (`--resume` for gemini, `--continue` for agy) is dropped first; if that does
+# not help, the loop gives up after a few attempts rather than scrolling forever.
+# All arguments are passed through to the selected CLI.
+
+CLI="${AGENT_CLI:-gemini}"
+case "$CLI" in
+  gemini) RESUME_FLAG="--resume" ;;
+  agy)    RESUME_FLAG="--continue" ;;
+  *)
+    echo "gemini-session: unsupported AGENT_CLI='$CLI' (expected 'gemini' or 'agy')." >&2
+    exit 64
+    ;;
+esac
+
+MAX_FAST_EXITS=5   # consecutive exits faster than FAST_SECONDS stop the loop
+FAST_SECONDS=30
+fast_exits=0
+args=("$@")
+
+# Only pass the resume flag once prior session history exists:
+#   gemini -> <GEMINI_CONFIG_DIR>/tmp/*/chats/*.json
+#   agy    -> <AGY_CONFIG_DIR>/cache/last_conversations.json (non-empty)
+has_history() {
+  if [ "$CLI" = "agy" ]; then
+    local cache="${AGY_CONFIG_DIR:-$HOME/.gemini/antigravity-cli}/cache/last_conversations.json"
+    [ -s "$cache" ]
+  else
+    compgen -G "${GEMINI_CONFIG_DIR:-$HOME/.gemini}/tmp/*/chats/*.json" >/dev/null 2>&1
+  fi
+}
+
+without_resume() {
+  local a
+  for a in "$@"; do [ "$a" = "$RESUME_FLAG" ] || printf '%s\n' "$a"; done
+}
+
+while true; do
+  run_args=("${args[@]}")
+  if ! has_history; then
+    mapfile -t run_args < <(without_resume "${args[@]}")
+  fi
+  started=$(date +%s)
+  "$CLI" "${run_args[@]}"
+  status=$?
+  if [ $(( $(date +%s) - started )) -lt "$FAST_SECONDS" ]; then
+    fast_exits=$((fast_exits + 1))
+  else
+    fast_exits=0
+  fi
+  echo
+  if [ "$fast_exits" -ge "$MAX_FAST_EXITS" ]; then
+    echo "$CLI exited $fast_exits times in a row within ${FAST_SECONDS}s (last exit status $status)."
+    echo "Not restarting. Check the output above, then run: $(printf '%q ' gemini-session "${args[@]}")"
+    break
+  fi
+  if [ "$fast_exits" -eq 2 ]; then
+    mapfile -t without < <(without_resume "${args[@]}")
+    if [ "${#without[@]}" -ne "${#args[@]}" ]; then
+      args=("${without[@]}")
+      echo "Dropping $RESUME_FLAG in case the previous session is what fails."
+    fi
+  fi
+  echo "$CLI exited (status $status). Restarting in 5 s (Ctrl-C for a shell)."
+  sleep 5 || break
+done

@@ -1,0 +1,58 @@
+#!/bin/bash
+# gemini-settings-merge — merges shipped defaults underneath user configs
+# (user keys always win on conflicts). Idempotent.
+#
+#   gemini-settings-merge <defaults.json> <user.json>
+#       Merges Gemini CLI ~/.gemini/settings.json (appends gemini-guard to
+#       hooks.BeforeTool if missing).
+#
+#   gemini-settings-merge --agy-settings <defaults.json> <user.json>
+#       Merges Antigravity CLI ~/.gemini/antigravity-cli/settings.json (unions
+#       permissions.deny; keeps user's permissions.allow and permissions.ask).
+#
+#   gemini-settings-merge --agy-hooks <defaults.json> <user.json>
+#       Merges Antigravity CLI ~/.gemini/config/hooks.json (adds the named
+#       "gemini-guard" hook if no existing hook calls /usr/local/bin/gemini-guard).
+set -euo pipefail
+
+if [ "${1:-}" = "--agy-settings" ] && [ $# -eq 3 ]; then
+  jq -s '
+    .[0] as $defaults | .[1] as $user |
+    ($defaults * $user)
+    | .permissions.deny = ((($user.permissions.deny // []) + ($defaults.permissions.deny // [])) | unique)
+  ' "$2" "$3"
+  exit 0
+fi
+
+if [ "${1:-}" = "--agy-hooks" ] && [ $# -eq 3 ]; then
+  jq -s '
+    def has_guard:
+      [ to_entries[] | .value | (.PreToolUse? // [])[] | (.hooks? // [])[] | (.command? // "") ]
+      | index("/usr/local/bin/gemini-guard") != null;
+
+    .[0] as $defaults | .[1] as $user |
+    if ($user | has_guard) then $user
+    else ($defaults * $user)
+    end
+  ' "$2" "$3"
+  exit 0
+fi
+
+if [ $# -ne 2 ]; then
+  echo "usage: gemini-settings-merge <defaults.json> <user.json>" >&2
+  echo "       gemini-settings-merge --agy-settings <defaults.json> <user.json>" >&2
+  echo "       gemini-settings-merge --agy-hooks <defaults.json> <user.json>" >&2
+  exit 64
+fi
+
+jq -s '
+  def has_guard:
+    [ (.hooks.BeforeTool? // [])[] | (.hooks? // [])[] | (.command? // "") ]
+    | index("/usr/local/bin/gemini-guard") != null;
+
+  .[0] as $defaults | .[1] as $user |
+  ($defaults * $user)
+  | if ($user | has_guard) then .
+    else .hooks.BeforeTool = (($user.hooks.BeforeTool // []) + ($defaults.hooks.BeforeTool // []))
+    end
+' "$1" "$2"

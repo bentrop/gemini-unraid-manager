@@ -1,0 +1,157 @@
+#!/bin/bash
+# gemini-guard — dual-protocol safety hook for both Gemini CLI (`BeforeTool` on
+# `run_shell_command`) and Antigravity CLI (`PreToolUse` on `run_command`).
+#
+# Policy / permission deny rules only match the outermost command prefix, so
+# they do not stop `host mkfs.ext4 /dev/sdb` or `sh -c 'mkfs.ext4 /dev/sdb'`.
+# This hook inspects the entire command string instead and blocks a small set
+# of commands that are never run from this container, whichever wrapper is used
+# (`host`, `sh -c`, `docker run … nsenter …`, absolute paths, trailing slashes,
+# simple quoting tricks).
+#
+# Protocol auto-detection from stdin JSON:
+#   - Antigravity CLI (`agy`): payload has `.toolCall` -> `.toolCall.args.CommandLine`
+#       block -> stdout `{"decision":"deny","reason":...}`, exit 0
+#       ask   -> stdout `{"decision":"force_ask","reason":...}`, exit 0
+#       pass  -> stdout `{"decision":"allow"}`, exit 0 (defers to settings.json)
+#   - Gemini CLI (`gemini`):   payload has `.tool_input` -> `.tool_input.command`
+#       block -> stderr message, exit 2
+#       ask   -> stdout `{"decision":"ask","systemMessage":...}`, exit 0
+#       pass  -> silent, exit 0
+#
+# Unparsable input fails closed for both CLIs (outputs deny JSON + stderr, exits 2).
+set -uo pipefail
+
+payload=$(cat)
+if ! mode=$(printf '%s' "$payload" | jq -r 'if type == "object" then (if has("toolCall") then "agy" else "gemini" end) else error("not object") end' 2>/dev/null); then
+  echo "gemini-guard: could not parse hook input; blocking to be safe." >&2
+  jq -cn '{decision: "deny", reason: "gemini-guard: could not parse hook input; blocking to be safe."}'
+  exit 2
+fi
+
+if [ "$mode" = "agy" ]; then
+  cmd=$(printf '%s' "$payload" | jq -r '.toolCall.args.CommandLine // empty' 2>/dev/null || true)
+else
+  cmd=$(printf '%s' "$payload" | jq -r '.tool_input.command // empty' 2>/dev/null || true)
+fi
+
+emit_pass() {
+  if [ "$mode" = "agy" ]; then
+    echo '{"decision":"allow"}'
+  fi
+  exit 0
+}
+
+emit_block() {
+  local label="$1"
+  if [ "$mode" = "agy" ]; then
+    jq -cn --arg reason "gemini-guard blocked this command: $label. This class of command is never run from this container, even when asked. If the user really wants it, they should run it themselves from the Unraid terminal." \
+      '{decision: "deny", reason: $reason}'
+    exit 0
+  fi
+  {
+    echo "gemini-guard blocked this command: $label."
+    echo "This class of command is never run from this container, even when asked."
+    echo "If the user really wants it, they should run it themselves from the Unraid terminal."
+    echo "The guard is registered in ~/.gemini/settings.json (hooks.BeforeTool)."
+  } >&2
+  exit 2
+}
+
+emit_ask() {
+  local reason="$1"
+  if [ "$mode" = "agy" ]; then
+    jq -cn --arg reason "$reason" '{decision: "force_ask", reason: $reason}'
+  else
+    jq -cn --arg reason "$reason" '{decision: "ask", systemMessage: $reason}'
+  fi
+  exit 0
+}
+
+[ -n "$cmd" ] || emit_pass
+
+# Normalise before matching: drop empty quote pairs and backslashes
+# (mk''fs, mk\fs), collapse // and /./ so the path rules see canonical paths.
+norm=$(printf '%s\n' "$cmd" | sed -E "s/''//g; s/\"\"//g; s/\\\\//g; s#/+#/#g; s#/(\./)+#/#g")
+
+# Start of a command word: line start, or anything that is not part of a word
+# or an option. "/" and "." are allowed before it so /sbin/mkfs and ./mkfs match.
+B='(^|[^[:alnum:]_-])'
+# End of an argument: whitespace, a shell operator glued to it, a quote, or EOL.
+T='([[:space:];&|<>)"'"'"']|$)'
+# Optional shell quote around a path argument.
+Q="[\"']?"
+# Characters that cannot appear inside one path segment.
+NS='[^/[:space:]"'"'"']+'
+# Mount roots whose recursive deletion is catastrophic on Unraid: the container
+# root, /mnt and every first-level entry below it (user shares, pools, array
+# disks), appdata on any of them, the flash drive and the container-side
+# appdata mount. A trailing "/", "/*" or "/*/" still names the same root.
+ROOTS="(/|/mnt|/mnt/${NS}|/mnt/${NS}/appdata|/boot|/host/boot|/appdata)/*(\*/*)?"
+# Any path under /mnt that climbs with "..": resolves to something above.
+DOTDOT='/mnt[^[:space:]"'"'"']*/\.\.'
+# Any number of preceding arguments (options, paths, redirections such as
+# 2>&1 or >/dev/null) within the same command segment: never across ";",
+# "&&", "||" or "|".
+ARGS='(([0-9]*>&[0-9]+|[0-9]*>>?[^[:space:];&|]+|[0-9]*<[^[:space:];&|]+|[^[:space:];&|]+)[[:space:]]+)*'
+# Block devices that must never be written to (/dev/null and /dev/zero stay allowed).
+BLOCKDEV='/dev/(sd|hd|vd|xvd|nvme|md|mmcblk|nbd|loop|sr|zd|dm-|mapper/|disk/)'
+
+# "label|extended regex" — the label is reported when blocked.
+rules=(
+  "mkfs|${B}mkfs(\.[[:alnum:]]+)?${T}"
+  "wipefs|${B}wipefs${T}"
+  "shred|${B}shred${T}"
+  "dd writing to a block device|${B}dd[[:space:]]+${ARGS}of=${Q}${BLOCKDEV}"
+  "writing to a block device|(>>?[[:space:]]*${Q}${BLOCKDEV}|${B}(cp|tee|mv|install)[[:space:]]+${ARGS}${Q}${BLOCKDEV})"
+  "sgdisk --zap|${B}sgdisk(.*[[:space:]])(--zap(-all)?|-[[:alpha:]]*[zZ])${T}"
+  "zpool destroy/labelclear|${B}zpool[[:space:]]+(destroy|labelclear)${T}"
+  "rm on a mount root|${B}rm[[:space:]]+${ARGS}${Q}(${ROOTS}|${DOTDOT})${T}"
+)
+
+for rule in "${rules[@]}"; do
+  label=${rule%%|*}
+  regex=${rule#*|}
+  if printf '%s\n' "$norm" | grep -Eq -- "$regex"; then
+    emit_block "$label"
+  fi
+done
+
+# ── Ask tier ─────────────────────────────────────────────────────────────────
+NET='(curl|wget|nc|ncat|netcat|socat|ssh|scp|sftp|telnet|smbclient)'
+CMD_START="(^|[;&|(]|\\\$\(|${B}(host|sudo|exec|nohup|command|env)[[:space:]]+)[[:space:]]*"
+NET_CALL="([[:space:]\"']${NET}${T}|${CMD_START}(/[^[:space:]\"']*/)?${NET}${T})"
+SH='(ba|da|z)?sh'
+INVOKE="${CMD_START}(${SH}[[:space:]]+-[a-z]*c[[:space:]]+)?${Q}(/[^[:space:]\"']*/)?(busybox[[:space:]]+)?"
+WRITE_VERBS='(cp|mv|rsync|install|ln|tee|rm|mkdir|touch|truncate|chmod|chown|sed|tar|unzip|dd|curl|wget|cd|find|xargs)'
+RSYNC_REMOTE="rsync[[:space:]]+[^;&|]*(@|rsync:/|[[:space:]][^[:space:]/\"']+:[^[:space:]]*)"
+FLASH="/(host/)?boot(/|${T})"
+DOCKER_HOSTY="(--privileged|--pid[= ]host|--net(work)?[= ]host|--ipc[= ]host|--userns[= ]host|--cap-add|--security-opt|(-v|--volume)([[:space:]]*|=)[\"']?/(:|boot[:/])|--mount[[:space:]]*[^[:space:]]*(source|src)=/(,|boot([,/\"'[:space:]]|$))|docker\.sock)"
+FLASH_TOUCH="(>>?[[:space:]]*${Q}${FLASH}|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*${Q}${FLASH}|${B}plugin[[:space:]]+(install|remove|update)${T})"
+ask_rules=(
+  "downloads and runs code from the network|((curl|wget)[^|;&]*\|[[:space:]]*(sudo[[:space:]]+)?${SH}${T}|${SH}[[:space:]]+-c[[:space:]]+${Q}\\\$\((curl|wget)|<\((curl|wget))"
+  "decodes and runs hidden code|base64[[:space:]]+(-d|--decode)[^|;&]*\|[[:space:]]*(sudo[[:space:]]+)?${SH}${T}"
+  "reaches the network (possible data exfiltration)|(${NET_CALL}|${B}${RSYNC_REMOTE})"
+  "starts a container with host-level access|${B}docker[[:space:]]+(run|create)[^;&|]*${DOCKER_HOSTY}"
+  "deletes container data|(${B}docker[[:space:]]+(rm|rmi|system[[:space:]]+prune|(volume|image|container|network)[[:space:]]+(rm|prune))${T}|${B}docker[[:space:]]+compose[[:space:]]+down[^;&|]*[[:space:]](-v|--volumes)${T})"
+  "destroys storage snapshots or datasets|(${B}zfs[[:space:]]+(destroy|rollback)${T}|${B}btrfs[[:space:]]+subvolume[[:space:]]+delete${T})"
+  "changes mounts or namespaces (could undo the read-only boot drive)|${INVOKE}(mount|umount|nsenter|unshare|chroot)${T}"
+  "starts or restarts a host service (it would keep the helper's read-only view of /boot)|${INVOKE}(etc/rc\.d/rc\.[^[:space:]]+|service|systemctl|rc\.[[:alnum:].-]+)${T}"
+  "hands work to a host daemon (cron, at and emhttpd run outside the read-only view of /boot)|(${INVOKE}(crontab([[:space:]]+-u[[:space:]]+[^-[:space:]][^[:space:]]*)?([[:space:]]+(-[^lu[:space:]]|-l[^[:space:]]|[^-[:space:]]|-${T})|[[:space:]]*([;&|<>)\"']|$))|at[[:space:]]+(-|now|noon|midnight|teatime|tomorrow|next|[0-9]{1,2}(:[0-9]{2}|[[:space:]]*[ap]m))|batch([[:space:]]+-|[[:space:]]*([;&|<>)\"']|$))|emcmd${T})|(>>?[[:space:]]*|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*)${Q}/(etc/cron|var/spool/cron))"
+)
+
+for rule in "${ask_rules[@]}"; do
+  label=${rule%%|*}
+  regex=${rule#*|}
+  if printf '%s\n' "$norm" | grep -Eq -- "$regex"; then
+    emit_ask "gemini-guard: $label. Review this command before approving."
+  fi
+done
+
+# Last, so that a more specific reason (network, deletion) wins over this one.
+# The mount check runs only for commands that mention the flash drive.
+if printf '%s\n' "$norm" | grep -Eq -- "$FLASH_TOUCH" && [ "$("$(dirname "$0")/boot-mode")" = "rw" ]; then
+  emit_ask "gemini-guard: touches the Unraid flash drive, which is mounted read-write. Review this command before approving."
+fi
+
+emit_pass

@@ -1,0 +1,28 @@
+{
+  "general": {
+    "defaultApprovalMode": "default",
+    "sessionRetention": {
+      "enabled": true,
+      "maxAge": "30d",
+      "maxCount": 50
+    }
+  },
+  "hooksConfig": {
+    "enabled": true
+  },
+  "hooks": {
+    "BeforeTool": [
+      {
+        "matcher": "run_shell_command",
+        "hooks": [
+          {
+            "name": "gemini-guard",
+            "type": "command",
+            "command": "/usr/local/bin/gemini-guard",
+            "timeout": 10000
+          }
+        ]
+      }
+    ]
+  }
+}

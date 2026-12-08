@@ -1,0 +1,45 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/settings.json",
+  "enableTerminalSandbox": false,
+  "permissions": {
+    "allow": [
+      "command(docker ps)",
+      "command(docker logs)",
+      "command(logs)",
+      "command(docker inspect)",
+      "command(docker images)",
+      "command(docker stats --no-stream)",
+      "command(docker top)",
+      "command(docker version)",
+      "command(docker info)",
+      "command(docker network ls)",
+      "command(docker volume ls)",
+      "command(host zpool status)",
+      "command(host zpool list)",
+      "command(host zfs list)",
+      "command(host zfs get)",
+      "command(host btrfs filesystem show)",
+      "command(host btrfs filesystem usage)",
+      "command(host btrfs scrub status)",
+      "command(host mdcmd status)",
+      "command(host virsh list)",
+      "command(host df)",
+      "command(host free)",
+      "command(host uptime)",
+      "command(host ip addr)",
+      "command(host ip -br addr)",
+      "command(host ip route)",
+      "command(host ip -br link)"
+    ],
+    "ask": [
+      "command(*)"
+    ],
+    "deny": [
+      "command(rm -rf /)",
+      "command(mkfs)",
+      "command(wipefs)",
+      "command(sgdisk --zap)",
+      "command(shred)"
+    ]
+  }
+}

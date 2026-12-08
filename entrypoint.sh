@@ -1,0 +1,150 @@
+#!/bin/bash
+set -euo pipefail
+
+SESSION="${TMUX_SESSION:-main}"
+CONTINUE="${CONTINUE:-true}"
+export AGENT_CLI="${AGENT_CLI:-gemini}"
+export HOST_HELPER_IMAGE="${HOST_HELPER_IMAGE:-alpine:3.21}"
+
+case "$AGENT_CLI" in
+  gemini|agy) ;;
+  *)
+    echo "Error: AGENT_CLI must be 'gemini' or 'agy' (got '$AGENT_CLI')." >&2
+    exit 1
+    ;;
+esac
+
+# ── Seed dotfiles into the persisted home on first run ───────────────────────
+[ -f /root/.tmux.conf ] || cp /usr/local/share/gemini-unraid-manager/tmux.conf /root/.tmux.conf
+
+# Seed configs for BOTH CLIs so switching AGENT_CLI (or running the other CLI
+# manually from a detached shell) always has the guard hook and defaults active.
+SHARE=/usr/local/share/gemini-unraid-manager
+mkdir -p /root/.gemini /root/.gemini/policies /root/.gemini/antigravity-cli /root/.gemini/config
+
+# 1. Gemini CLI settings (~/.gemini/settings.json)
+SETTINGS_DEFAULT="$SHARE/settings.json"
+SETTINGS=/root/.gemini/settings.json
+SETTINGS_STAMP=/root/.gemini/.gemini-unraid-manager-settings-version
+SETTINGS_VERSION=1   # bump whenever settings.json gains keys existing installs should receive
+stamp=$(cat "$SETTINGS_STAMP" 2>/dev/null || true)
+case "$stamp" in ''|*[!0-9]*) stamp=0 ;; esac
+if [ ! -f "$SETTINGS" ]; then
+  cp "$SETTINGS_DEFAULT" "$SETTINGS"
+  echo "$SETTINGS_VERSION" > "$SETTINGS_STAMP"
+elif [ "$stamp" -lt "$SETTINGS_VERSION" ]; then
+  if gemini-settings-merge "$SETTINGS_DEFAULT" "$SETTINGS" > "$SETTINGS.merged" 2>/dev/null; then
+    cp "$SETTINGS" "$SETTINGS.bak"
+    mv "$SETTINGS.merged" "$SETTINGS"
+    echo "$SETTINGS_VERSION" > "$SETTINGS_STAMP"
+    echo "settings.json: merged in the shipped defaults (guard hook, approval mode) underneath your settings (backup: settings.json.bak)."
+  else
+    rm -f "$SETTINGS.merged"
+    echo "Warning: settings.json is not valid JSON; the shipped defaults were not merged in."
+  fi
+fi
+
+# 2. Gemini CLI Policy Engine rules (~/.gemini/policies/unraid-manager.toml)
+POLICY_DEFAULT="$SHARE/policies/unraid-manager.toml"
+POLICY_DEST=/root/.gemini/policies/unraid-manager.toml
+if [ ! -f "$POLICY_DEST" ] && [ -f "$POLICY_DEFAULT" ]; then
+  cp "$POLICY_DEFAULT" "$POLICY_DEST"
+fi
+
+# 3. Antigravity CLI settings (~/.gemini/antigravity-cli/settings.json)
+AGY_SETTINGS_DEFAULT="$SHARE/agy/settings.json"
+AGY_SETTINGS=/root/.gemini/antigravity-cli/settings.json
+AGY_STAMP=/root/.gemini/antigravity-cli/.gemini-unraid-manager-settings-version
+AGY_SETTINGS_VERSION=1
+agy_stamp=$(cat "$AGY_STAMP" 2>/dev/null || true)
+case "$agy_stamp" in ''|*[!0-9]*) agy_stamp=0 ;; esac
+if [ ! -f "$AGY_SETTINGS" ]; then
+  cp "$AGY_SETTINGS_DEFAULT" "$AGY_SETTINGS"
+  echo "$AGY_SETTINGS_VERSION" > "$AGY_STAMP"
+elif [ "$agy_stamp" -lt "$AGY_SETTINGS_VERSION" ]; then
+  if gemini-settings-merge --agy-settings "$AGY_SETTINGS_DEFAULT" "$AGY_SETTINGS" > "$AGY_SETTINGS.merged" 2>/dev/null; then
+    cp "$AGY_SETTINGS" "$AGY_SETTINGS.bak"
+    mv "$AGY_SETTINGS.merged" "$AGY_SETTINGS"
+    echo "$AGY_SETTINGS_VERSION" > "$AGY_STAMP"
+    echo "antigravity-cli/settings.json: merged in shipped defaults (backup: settings.json.bak)."
+  else
+    rm -f "$AGY_SETTINGS.merged"
+    echo "Warning: antigravity-cli/settings.json is not valid JSON; shipped defaults were not merged in."
+  fi
+fi
+
+# 4. Antigravity CLI hooks (~/.gemini/config/hooks.json)
+AGY_HOOKS_DEFAULT="$SHARE/agy/hooks.json"
+AGY_HOOKS=/root/.gemini/config/hooks.json
+if [ ! -f "$AGY_HOOKS" ]; then
+  cp "$AGY_HOOKS_DEFAULT" "$AGY_HOOKS"
+else
+  if gemini-settings-merge --agy-hooks "$AGY_HOOKS_DEFAULT" "$AGY_HOOKS" > "$AGY_HOOKS.merged" 2>/dev/null; then
+    if ! cmp -s "$AGY_HOOKS" "$AGY_HOOKS.merged"; then
+      cp "$AGY_HOOKS" "$AGY_HOOKS.bak"
+      mv "$AGY_HOOKS.merged" "$AGY_HOOKS"
+      echo "config/hooks.json: added gemini-guard hook (backup: hooks.json.bak)."
+    else
+      rm -f "$AGY_HOOKS.merged"
+    fi
+  else
+    rm -f "$AGY_HOOKS.merged"
+    echo "Warning: config/hooks.json is not valid JSON; gemini-guard hook was not merged in."
+  fi
+fi
+
+# Fix SSH key permissions (bind-mount may loosen them)
+if [ -d /root/.ssh ]; then
+  chmod 700 /root/.ssh 2>/dev/null || true
+  find /root/.ssh -type f -name 'id_*' ! -name '*.pub' -exec chmod 600 {} + 2>/dev/null || true
+  chmod 644 /root/.ssh/*.pub 2>/dev/null || true
+  chmod 600 /root/.ssh/config /root/.ssh/known_hosts 2>/dev/null || true
+fi
+
+# ── Make sure the host helper image is available ─────────────────────────────
+if [ -S /var/run/docker.sock ]; then
+  if ! docker image inspect "$HOST_HELPER_IMAGE" >/dev/null 2>&1; then
+    timeout 60 docker pull -q "$HOST_HELPER_IMAGE" >/dev/null 2>&1 \
+      || echo "Warning: could not pull $HOST_HELPER_IMAGE within 60 s — the first host command will pull it instead."
+  fi
+fi
+
+# ── Generate / refresh GEMINI.md ─────────────────────────────────────────────
+/usr/local/bin/generate-gemini-md.sh
+
+# ── Build CLI-specific launch arguments ──────────────────────────────────────
+ARGS=()
+if [ "$AGENT_CLI" = "agy" ]; then
+  [ "$CONTINUE" = "true" ] && ARGS+=(--continue)
+  [ -n "${GEMINI_MODEL:-}" ] && ARGS+=(--model "$GEMINI_MODEL")
+else
+  ARGS=(--approval-mode default)
+  [ "$CONTINUE" = "true" ] && ARGS+=(--resume)
+  [ -n "${GEMINI_MODEL:-}" ] && ARGS+=(--model "$GEMINI_MODEL")
+fi
+
+# ── Start tmux with the selected CLI inside ──────────────────────────────────
+# "=" makes tmux match the session name exactly instead of by prefix. For
+# pane targets (send-keys) the session must end with ":" or tmux reads the
+# whole string as a pane name.
+if ! tmux has-session -t "=$SESSION" 2>/dev/null; then
+  tmux new-session -d -s "$SESSION" -c /workspace
+  # Small delay so tmux is fully ready before sending keys
+  sleep 0.3
+  # gemini-session restarts the CLI if it exits; %q keeps names with spaces intact.
+  tmux send-keys -t "=$SESSION:" "clear; $(printf '%q ' gemini-session "${ARGS[@]}")" C-m
+fi
+
+echo "Gemini Unraid Manager is running (CLI: $AGENT_CLI)."
+echo "  Attach: docker exec -it \$(hostname) tmux attach -t $SESSION"
+gemini-login --status 2>/dev/null | sed 's/^/  /' || true
+
+# Keep the container alive without burning CPU. On stop, end the tmux server
+# first so the agent shuts down cleanly instead of being killed with the container.
+shutdown() {
+  tmux kill-server 2>/dev/null || true
+  exit 0
+}
+trap shutdown TERM INT
+tail -f /dev/null &
+wait $!

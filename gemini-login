@@ -1,0 +1,146 @@
+#!/bin/bash
+# gemini-login — check authentication status or restart the active CLI
+# (`gemini` or `agy`) in the tmux session to re-authenticate.
+#
+#   gemini-login             clear stale OAuth credentials (for gemini-cli) and
+#                            restart the agent in tmux (run outside tmux: Ctrl-b d first)
+#   gemini-login --status    print the current authentication state
+#   gemini-login --warn      print a warning only when credentials look expired
+#                            without a refresh token
+set -u
+
+SESSION="${TMUX_SESSION:-main}"
+CLI="${AGENT_CLI:-gemini}"
+CFG="${GEMINI_CONFIG_DIR:-$HOME/.gemini}"
+CREDS="$CFG/oauth_creds.json"
+
+# Prints "<state> [<expiry ms>]", state: ok|refreshable|expired|none
+login_state() {
+  if [ ! -f "$CREDS" ]; then echo "none"; return; fi
+  local has_refresh has_access exp now
+  has_refresh=$(jq -r 'if (.refresh_token // "") != "" then "yes" else "no" end' "$CREDS" 2>/dev/null || echo "no")
+  has_access=$(jq -r 'if (.access_token // "") != "" then "yes" else "no" end' "$CREDS" 2>/dev/null || echo "no")
+  exp=$(jq -r '.expiry_date // empty | numbers | floor' "$CREDS" 2>/dev/null || true)
+  if [ "$has_refresh" = "no" ] && [ "$has_access" = "no" ]; then
+    echo "none"
+    return
+  fi
+  if [ "$has_refresh" = "yes" ]; then
+    echo "refreshable ${exp:-0}"
+    return
+  fi
+  if [ -n "$exp" ]; then
+    now=$(( $(date +%s) * 1000 ))
+    if [ "$exp" -le "$now" ]; then
+      echo "expired $exp"
+    else
+      echo "ok $exp"
+    fi
+  else
+    echo "ok 0"
+  fi
+}
+
+fmt_date() { date -d "@$(( $1 / 1000 ))" '+%Y-%m-%d %H:%M' 2>/dev/null; }
+
+print_status() {   # $1: all | warn
+  local state exp
+  if [ -n "${GEMINI_API_KEY:-}" ]; then
+    [ "$1" = all ] && echo "Login: Gemini API key (GEMINI_API_KEY)."
+    return 0
+  fi
+  if [ "${GOOGLE_GENAI_USE_VERTEXAI:-}" = "true" ] || [ -n "${GOOGLE_API_KEY:-}" ]; then
+    [ "$1" = all ] && echo "Login: Vertex AI / Google API key."
+    return 0
+  fi
+  if [ "$CLI" = "agy" ]; then
+    if [ "$1" = all ]; then
+      if [ -d "${AGY_CONFIG_DIR:-$HOME/.gemini/antigravity-cli}" ] && [ -n "$(find "${AGY_CONFIG_DIR:-$HOME/.gemini/antigravity-cli}" -maxdepth 2 -name '*auth*' -o -name '*cred*' -o -name '*token*' 2>/dev/null)" ]; then
+        echo "Login: Antigravity CLI (agy) — signed in via Google account."
+      else
+        echo "Login: Antigravity CLI (agy) — attach to complete Google sign-in once (or set GEMINI_API_KEY)."
+      fi
+    fi
+    return 0
+  fi
+  read -r state exp <<<"$(login_state)"
+  case "$state" in
+    refreshable)
+      [ "$1" = all ] && echo "Login: Google account (OAuth, auto-refreshing token)." ;;
+    ok)
+      if [ "${exp:-0}" -gt 0 ]; then
+        [ "$1" = all ] && echo "Login: Google account (OAuth, access token valid until $(fmt_date "$exp"))."
+      else
+        [ "$1" = all ] && echo "Login: Google account (OAuth)."
+      fi ;;
+    expired)
+      echo "Login: Google OAuth token EXPIRED on $(fmt_date "$exp") with no refresh token."
+      echo "       Re-authenticate: detach (Ctrl-b d) and run gemini-login" ;;
+    none)
+      [ "$1" = all ] && echo "Login: not logged in yet — attach and complete the Google sign-in once (or set GEMINI_API_KEY)" ;;
+  esac
+  return 0
+}
+
+agent_pids() {   # $1: tty name like pts/3
+  pgrep -t "$1" -f '(^|/)(gemini|agy)( |$)' 2>/dev/null | sort -u
+}
+
+restart_session() {
+  local tty pids _
+  if ! tmux has-session -t "=$SESSION" 2>/dev/null; then
+    echo "No tmux session '$SESSION' found; the new login applies when $CLI starts next."
+    return
+  fi
+  tty=$(tmux display-message -p -t "=$SESSION:0" '#{pane_tty}' 2>/dev/null)
+  tty=${tty#/dev/}
+  for _ in $(seq 6); do
+    pids=$(agent_pids "$tty")
+    [ -z "$pids" ] || break
+    pgrep -t "$tty" -x sleep >/dev/null 2>&1 && break
+    sleep 0.5
+  done
+  if [ -z "$pids" ]; then
+    if pgrep -t "$tty" -x sleep >/dev/null 2>&1; then
+      echo "$CLI is already restarting in the session."
+    else
+      echo "$CLI is not running in the session (the restart loop may have given up)."
+      echo "Restart the container (Docker tab) to start it with its usual options."
+    fi
+    return
+  fi
+  # shellcheck disable=SC2086 # one pid per word
+  kill -TERM $pids 2>/dev/null
+  for _ in $(seq 20); do
+    [ -n "$(agent_pids "$tty")" ] || break
+    sleep 0.5
+  done
+  pids=$(agent_pids "$tty")
+  # shellcheck disable=SC2086
+  [ -z "$pids" ] || kill -KILL $pids 2>/dev/null
+  echo "$CLI restarts in the session in a few seconds — attach with: tmux attach -t $SESSION"
+}
+
+case "${1:-}" in
+  --status) print_status all; exit 0 ;;
+  --warn)   print_status warn; exit 0 ;;
+  -h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 0 ;;
+esac
+
+if [ -n "${TMUX:-}" ]; then
+  echo "gemini-login has to run outside tmux."
+  echo "Detach first (Ctrl-b, then d), then run gemini-login in the shell you land in."
+  exit 1
+fi
+if [ -n "${GEMINI_API_KEY:-}" ] || [ "${GOOGLE_GENAI_USE_VERTEXAI:-}" = "true" ] || [ -n "${GOOGLE_API_KEY:-}" ]; then
+  echo "An API key or Vertex AI environment variable is set: $CLI uses that instead of OAuth login."
+  exit 1
+fi
+
+print_status all
+echo
+if [ "$CLI" = "gemini" ] && [ -f "$CREDS" ]; then
+  rm -f "$CREDS"
+  echo "Cleared cached OAuth credentials ($CREDS)."
+fi
+restart_session
