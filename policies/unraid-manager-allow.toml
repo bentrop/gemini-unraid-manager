@@ -1,44 +1,10 @@
-# Default Policy Engine rules for Gemini Unraid Manager.
-# Seeded into ~/.gemini/policies/unraid-manager.toml on first start.
-#
-# High-priority deny rules block catastrophic commands at the outermost command
-# level; gemini-guard (BeforeTool hook) inspects the full command string across
-# wrappers (`host`, `sh -c`, etc.).
-# Read-only allow rules let inspection commands run without a prompt so the
-# prompts you do see are the ones that matter.
+# Default read-only Policy Engine allowlist for Gemini Unraid Manager.
+# Seeded once into ~/.gemini/policies/unraid-manager-allow.toml on first start;
+# your edits here are preserved across container updates.
+# Priority 50 sits below unraid-manager-security.toml (priority 150/200), so
+# compound commands (`;`, `&&`, `||`, `$(...)`, backticks) and denied commands
+# are never auto-approved.
 
-# ── Hard deny rules (outermost command) ──────────────────────────────────────
-[[rule]]
-toolName = "run_shell_command"
-commandPrefix = "rm -rf /"
-decision = "deny"
-priority = 200
-
-[[rule]]
-toolName = "run_shell_command"
-commandPrefix = "mkfs"
-decision = "deny"
-priority = 200
-
-[[rule]]
-toolName = "run_shell_command"
-commandPrefix = "wipefs"
-decision = "deny"
-priority = 200
-
-[[rule]]
-toolName = "run_shell_command"
-commandPrefix = "sgdisk --zap"
-decision = "deny"
-priority = 200
-
-[[rule]]
-toolName = "run_shell_command"
-commandPrefix = "shred "
-decision = "deny"
-priority = 200
-
-# ── Read-only allow rules ────────────────────────────────────────────────────
 [[rule]]
 toolName = "run_shell_command"
 commandPrefix = "docker ps"

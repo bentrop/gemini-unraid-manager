@@ -1,5 +1,6 @@
 {
   "$schema": "https://antigravity.google/schemas/v1/settings.json",
+  "toolPermission": "strict",
   "enableTerminalSandbox": false,
   "permissions": {
     "allow": [
@@ -30,9 +31,6 @@
       "command(host ip -br addr)",
       "command(host ip route)",
       "command(host ip -br link)"
-    ],
-    "ask": [
-      "command(*)"
     ],
     "deny": [
       "command(rm -rf /)",

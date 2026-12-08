@@ -1,20 +1,20 @@
 #!/bin/bash
 # gemini-guard — dual-protocol safety hook for both Gemini CLI (`BeforeTool` on
-# `run_shell_command`) and Antigravity CLI (`PreToolUse` on `run_command`).
+# `run_shell_command|write_file|replace`) and Antigravity CLI (`PreToolUse` on
+# `run_command|write_file|edit_file`).
 #
 # Policy / permission deny rules only match the outermost command prefix, so
 # they do not stop `host mkfs.ext4 /dev/sdb` or `sh -c 'mkfs.ext4 /dev/sdb'`.
-# This hook inspects the entire command string instead and blocks a small set
-# of commands that are never run from this container, whichever wrapper is used
-# (`host`, `sh -c`, `docker run … nsenter …`, absolute paths, trailing slashes,
-# simple quoting tricks).
+# This hook inspects the entire command string (and file-write target paths)
+# instead, blocking catastrophic commands and guardrail self-tampering, and
+# forcing an explicit prompt with a reason for high-risk actions.
 #
 # Protocol auto-detection from stdin JSON:
-#   - Antigravity CLI (`agy`): payload has `.toolCall` -> `.toolCall.args.CommandLine`
+#   - Antigravity CLI (`agy`): payload has `.toolCall`
 #       block -> stdout `{"decision":"deny","reason":...}`, exit 0
 #       ask   -> stdout `{"decision":"force_ask","reason":...}`, exit 0
 #       pass  -> stdout `{"decision":"allow"}`, exit 0 (defers to settings.json)
-#   - Gemini CLI (`gemini`):   payload has `.tool_input` -> `.tool_input.command`
+#   - Gemini CLI (`gemini`):   payload has `.tool_input`
 #       block -> stderr message, exit 2
 #       ask   -> stdout `{"decision":"ask","systemMessage":...}`, exit 0
 #       pass  -> silent, exit 0
@@ -30,9 +30,9 @@ if ! mode=$(printf '%s' "$payload" | jq -r 'if type == "object" then (if has("to
 fi
 
 if [ "$mode" = "agy" ]; then
-  cmd=$(printf '%s' "$payload" | jq -r '.toolCall.args.CommandLine // empty' 2>/dev/null || true)
+  tool=$(printf '%s' "$payload" | jq -r '.toolCall.name // empty' 2>/dev/null || true)
 else
-  cmd=$(printf '%s' "$payload" | jq -r '.tool_input.command // empty' 2>/dev/null || true)
+  tool=$(printf '%s' "$payload" | jq -r '.tool_name // empty' 2>/dev/null || true)
 fi
 
 emit_pass() {
@@ -45,14 +45,14 @@ emit_pass() {
 emit_block() {
   local label="$1"
   if [ "$mode" = "agy" ]; then
-    jq -cn --arg reason "gemini-guard blocked this command: $label. This class of command is never run from this container, even when asked. If the user really wants it, they should run it themselves from the Unraid terminal." \
+    jq -cn --arg reason "gemini-guard blocked this action: $label. This class of operation is never run from this container, even when asked. If the user really wants it, they should do it themselves from the Unraid terminal or a detached shell." \
       '{decision: "deny", reason: $reason}'
     exit 0
   fi
   {
-    echo "gemini-guard blocked this command: $label."
-    echo "This class of command is never run from this container, even when asked."
-    echo "If the user really wants it, they should run it themselves from the Unraid terminal."
+    echo "gemini-guard blocked this action: $label."
+    echo "This class of operation is never run from this container, even when asked."
+    echo "If the user really wants it, they should do it themselves from the Unraid terminal or a detached shell."
     echo "The guard is registered in ~/.gemini/settings.json (hooks.BeforeTool)."
   } >&2
   exit 2
@@ -68,6 +68,36 @@ emit_ask() {
   exit 0
 }
 
+# ── File-write tool protection (prevents guardrail self-tampering & silent /boot edits) ──
+case "$tool" in
+  write_file|replace|edit_file|write_to_file|replace_file_content|multi_replace_file_content)
+    if [ "$mode" = "agy" ]; then
+      fpath=$(printf '%s' "$payload" | jq -r '.toolCall.args.Path // .toolCall.args.TargetFile // .toolCall.args.path // empty' 2>/dev/null || true)
+    else
+      fpath=$(printf '%s' "$payload" | jq -r '.tool_input.file_path // .tool_input.path // empty' 2>/dev/null || true)
+    fi
+    [ -n "$fpath" ] || emit_pass
+    # Normalise leading ~ and redundant slashes / ./ segments.
+    home_dir="${HOME:-/root}"
+    norm_path=$(printf '%s\n' "$fpath" | sed -E "s#^~/#${home_dir}/#; s#/+#/#g; s#/(\./)+#/#g")
+    # Hard-block edits to the container's own security guardrails (settings, hooks, policies, guard script).
+    if printf '%s\n' "$norm_path" | grep -Eq '(^|/)\.gemini/(settings\.json|policies(/|$)|config/hooks\.json|antigravity-cli/settings\.json)|^/usr/local/bin/(gemini-guard|host|boot-mode|logs|entrypoint\.sh|gemini-session|gemini-settings-merge)$|^/etc/bash\.bashrc$'; then
+      emit_block "modifying security guardrail configuration ($norm_path)"
+    fi
+    # Always ask when editing the Unraid flash drive while mounted read-write.
+    if printf '%s\n' "$norm_path" | grep -Eq '^/(host/)?boot(/|$)' && [ "$("$(dirname "$0")/boot-mode")" = "rw" ]; then
+      emit_ask "gemini-guard: writes to the Unraid flash drive ($norm_path), which is mounted read-write. Review this change before approving."
+    fi
+    emit_pass
+    ;;
+esac
+
+# ── Shell command extraction ─────────────────────────────────────────────────
+if [ "$mode" = "agy" ]; then
+  cmd=$(printf '%s' "$payload" | jq -r '.toolCall.args.CommandLine // empty' 2>/dev/null || true)
+else
+  cmd=$(printf '%s' "$payload" | jq -r '.tool_input.command // empty' 2>/dev/null || true)
+fi
 [ -n "$cmd" ] || emit_pass
 
 # Normalise before matching: drop empty quote pairs and backslashes
@@ -126,11 +156,14 @@ INVOKE="${CMD_START}(${SH}[[:space:]]+-[a-z]*c[[:space:]]+)?${Q}(/[^[:space:]\"'
 WRITE_VERBS='(cp|mv|rsync|install|ln|tee|rm|mkdir|touch|truncate|chmod|chown|sed|tar|unzip|dd|curl|wget|cd|find|xargs)'
 RSYNC_REMOTE="rsync[[:space:]]+[^;&|]*(@|rsync:/|[[:space:]][^[:space:]/\"']+:[^[:space:]]*)"
 FLASH="/(host/)?boot(/|${T})"
+GUARD_FILES='(\.gemini/(settings\.json|policies(/|$)|config/hooks\.json|antigravity-cli/settings\.json)|/usr/local/bin/(gemini-guard|host|boot-mode|logs)|/etc/bash\.bashrc)'
 DOCKER_HOSTY="(--privileged|--pid[= ]host|--net(work)?[= ]host|--ipc[= ]host|--userns[= ]host|--cap-add|--security-opt|(-v|--volume)([[:space:]]*|=)[\"']?/(:|boot[:/])|--mount[[:space:]]*[^[:space:]]*(source|src)=/(,|boot([,/\"'[:space:]]|$))|docker\.sock)"
 FLASH_TOUCH="(>>?[[:space:]]*${Q}${FLASH}|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*${Q}${FLASH}|${B}plugin[[:space:]]+(install|remove|update)${T})"
 ask_rules=(
   "downloads and runs code from the network|((curl|wget)[^|;&]*\|[[:space:]]*(sudo[[:space:]]+)?${SH}${T}|${SH}[[:space:]]+-c[[:space:]]+${Q}\\\$\((curl|wget)|<\((curl|wget))"
   "decodes and runs hidden code|base64[[:space:]]+(-d|--decode)[^|;&]*\|[[:space:]]*(sudo[[:space:]]+)?${SH}${T}"
+  "modifies security guardrail configuration|(>>?[[:space:]]*${Q}[^[:space:];&|]*${GUARD_FILES}|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*${GUARD_FILES})"
+  "runs inline code or downloads packages (possible code execution or exfiltration)|(${INVOKE}(npx${T}|npm[[:space:]]+(install|i|exec|run)${T}|node[[:space:]]+[^;&|]*(-e|--eval|-p|--print)${T}|python3?[[:space:]]+[^;&|]*-c${T}))"
   "reaches the network (possible data exfiltration)|(${NET_CALL}|${B}${RSYNC_REMOTE})"
   "starts a container with host-level access|${B}docker[[:space:]]+(run|create)[^;&|]*${DOCKER_HOSTY}"
   "deletes container data|(${B}docker[[:space:]]+(rm|rmi|system[[:space:]]+prune|(volume|image|container|network)[[:space:]]+(rm|prune))${T}|${B}docker[[:space:]]+compose[[:space:]]+down[^;&|]*[[:space:]](-v|--volumes)${T})"

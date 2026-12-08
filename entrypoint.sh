@@ -26,7 +26,7 @@ mkdir -p /root/.gemini /root/.gemini/policies /root/.gemini/antigravity-cli /roo
 SETTINGS_DEFAULT="$SHARE/settings.json"
 SETTINGS=/root/.gemini/settings.json
 SETTINGS_STAMP=/root/.gemini/.gemini-unraid-manager-settings-version
-SETTINGS_VERSION=1   # bump whenever settings.json gains keys existing installs should receive
+SETTINGS_VERSION=2   # bump whenever settings.json gains keys existing installs should receive
 stamp=$(cat "$SETTINGS_STAMP" 2>/dev/null || true)
 case "$stamp" in ''|*[!0-9]*) stamp=0 ;; esac
 if [ ! -f "$SETTINGS" ]; then
@@ -44,18 +44,28 @@ elif [ "$stamp" -lt "$SETTINGS_VERSION" ]; then
   fi
 fi
 
-# 2. Gemini CLI Policy Engine rules (~/.gemini/policies/unraid-manager.toml)
-POLICY_DEFAULT="$SHARE/policies/unraid-manager.toml"
-POLICY_DEST=/root/.gemini/policies/unraid-manager.toml
-if [ ! -f "$POLICY_DEST" ] && [ -f "$POLICY_DEFAULT" ]; then
-  cp "$POLICY_DEFAULT" "$POLICY_DEST"
+# 2. Gemini CLI Policy Engine rules:
+#    - unraid-manager-security.toml is refreshed on every start so new deny,
+#      web_fetch, and compound-command rules always reach existing installs.
+#    - unraid-manager-allow.toml is seeded once so user allowlist edits persist.
+POLICY_SEC_DEFAULT="$SHARE/policies/unraid-manager-security.toml"
+POLICY_SEC_DEST=/root/.gemini/policies/unraid-manager-security.toml
+if [ -f "$POLICY_SEC_DEFAULT" ]; then
+  cp "$POLICY_SEC_DEFAULT" "$POLICY_SEC_DEST"
 fi
+POLICY_ALLOW_DEFAULT="$SHARE/policies/unraid-manager-allow.toml"
+POLICY_ALLOW_DEST=/root/.gemini/policies/unraid-manager-allow.toml
+if [ ! -f "$POLICY_ALLOW_DEST" ] && [ -f "$POLICY_ALLOW_DEFAULT" ]; then
+  cp "$POLICY_ALLOW_DEFAULT" "$POLICY_ALLOW_DEST"
+fi
+# Clean up legacy single-file policy from earlier builds to avoid duplicate rules.
+rm -f /root/.gemini/policies/unraid-manager.toml
 
 # 3. Antigravity CLI settings (~/.gemini/antigravity-cli/settings.json)
 AGY_SETTINGS_DEFAULT="$SHARE/agy/settings.json"
 AGY_SETTINGS=/root/.gemini/antigravity-cli/settings.json
 AGY_STAMP=/root/.gemini/antigravity-cli/.gemini-unraid-manager-settings-version
-AGY_SETTINGS_VERSION=1
+AGY_SETTINGS_VERSION=2
 agy_stamp=$(cat "$AGY_STAMP" 2>/dev/null || true)
 case "$agy_stamp" in ''|*[!0-9]*) agy_stamp=0 ;; esac
 if [ ! -f "$AGY_SETTINGS" ]; then

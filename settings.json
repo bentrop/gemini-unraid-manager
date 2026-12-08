@@ -7,13 +7,16 @@
       "maxCount": 50
     }
   },
+  "security": {
+    "disableYoloMode": true
+  },
   "hooksConfig": {
     "enabled": true
   },
   "hooks": {
     "BeforeTool": [
       {
-        "matcher": "run_shell_command",
+        "matcher": "run_shell_command|write_file|replace",
         "hooks": [
           {
             "name": "gemini-guard",

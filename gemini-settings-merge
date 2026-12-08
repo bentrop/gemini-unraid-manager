@@ -3,16 +3,18 @@
 # (user keys always win on conflicts). Idempotent.
 #
 #   gemini-settings-merge <defaults.json> <user.json>
-#       Merges Gemini CLI ~/.gemini/settings.json (appends gemini-guard to
-#       hooks.BeforeTool if missing).
+#       Merges Gemini CLI ~/.gemini/settings.json (adds security.disableYoloMode
+#       if unset; adds gemini-guard to hooks.BeforeTool if missing, or upgrades
+#       an older run_shell_command-only guard matcher to include file-write tools).
 #
 #   gemini-settings-merge --agy-settings <defaults.json> <user.json>
 #       Merges Antigravity CLI ~/.gemini/antigravity-cli/settings.json (unions
-#       permissions.deny; keeps user's permissions.allow and permissions.ask).
+#       permissions.deny; keeps user's permissions.allow; sets toolPermission
+#       default if unset).
 #
 #   gemini-settings-merge --agy-hooks <defaults.json> <user.json>
-#       Merges Antigravity CLI ~/.gemini/config/hooks.json (adds the named
-#       "gemini-guard" hook if no existing hook calls /usr/local/bin/gemini-guard).
+#       Merges Antigravity CLI ~/.gemini/config/hooks.json (adds or updates the
+#       "gemini-guard" hook entry without disturbing other named hooks).
 set -euo pipefail
 
 if [ "${1:-}" = "--agy-settings" ] && [ $# -eq 3 ]; then
@@ -31,7 +33,15 @@ if [ "${1:-}" = "--agy-hooks" ] && [ $# -eq 3 ]; then
       | index("/usr/local/bin/gemini-guard") != null;
 
     .[0] as $defaults | .[1] as $user |
-    if ($user | has_guard) then $user
+    if ($user | has("gemini-guard")) then
+      # Keep user enable/disable override if set, but upgrade old run_command-only matcher.
+      ($user | .["gemini-guard"].PreToolUse |= map(
+        if (.matcher == "run_command") and ([(.hooks? // [])[].command] | index("/usr/local/bin/gemini-guard") != null)
+        then .matcher = ($defaults["gemini-guard"].PreToolUse[0].matcher)
+        else .
+        end
+      ))
+    elif ($user | has_guard) then $user
     else ($defaults * $user)
     end
   ' "$2" "$3"
@@ -52,7 +62,13 @@ jq -s '
 
   .[0] as $defaults | .[1] as $user |
   ($defaults * $user)
-  | if ($user | has_guard) then .
+  | if ($user | has_guard) then
+      .hooks.BeforeTool |= map(
+        if (.matcher == "run_shell_command") and ([(.hooks? // [])[].command] | index("/usr/local/bin/gemini-guard") != null)
+        then .matcher = ($defaults.hooks.BeforeTool[0].matcher)
+        else .
+        end
+      )
     else .hooks.BeforeTool = (($user.hooks.BeforeTool // []) + ($defaults.hooks.BeforeTool // []))
     end
 ' "$1" "$2"

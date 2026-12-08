@@ -1,0 +1,50 @@
+# Shipped security Policy Engine rules for Gemini Unraid Manager.
+# Refreshed into ~/.gemini/policies/unraid-manager-security.toml on every container
+# start so security updates always reach existing installs. Put your own custom
+# rules in ~/.gemini/policies/unraid-manager-allow.toml or a separate .toml file.
+
+# ── Hard deny rules (outermost command, priority 200) ────────────────────────
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "rm -rf /"
+decision = "deny"
+priority = 200
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "mkfs"
+decision = "deny"
+priority = 200
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "wipefs"
+decision = "deny"
+priority = 200
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "sgdisk --zap"
+decision = "deny"
+priority = 200
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "shred "
+decision = "deny"
+priority = 200
+
+# ── Always ask on built-in web fetch (exfiltration control, priority 150) ────
+[[rule]]
+toolName = "web_fetch"
+decision = "ask_user"
+priority = 150
+
+# ── Prevent prefix-allow bypass via compound shell operators (priority 150) ──
+# Priority 150 outranks the priority 50 read-only allowlist so commands like
+# `docker ps && docker stop plex` or `host df; ...` are never auto-approved.
+[[rule]]
+toolName = "run_shell_command"
+argsPattern = "(;|&&|\\|\\||\\$\\(|`)"
+decision = "ask_user"
+priority = 150

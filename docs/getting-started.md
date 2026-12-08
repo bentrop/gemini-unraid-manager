@@ -101,7 +101,7 @@ Gemini has already read `/workspace/GEMINI.md` with your pools, shares, containe
 - *Which containers are not running, and why?*
 - *How full are my pools, and what is taking the space?*
 
-Read-only commands (`docker ps`, `logs <container>`, `host zpool status`, ...) are allowed by `~/.gemini/policies/unraid-manager.toml`. Modifying commands prompt you for approval first. Catastrophic commands (formatting disks, `rm -rf` on mount roots) are blocked outright by `gemini-guard`, and risky commands (downloads piped to shell, network tools, flash writes) prompt with a `gemini-guard:` explanation.
+Read-only commands (`docker ps`, `logs <container>`, `host zpool status`, ...) are allowed by `~/.gemini/policies/unraid-manager-allow.toml` (for `gemini`) and `~/.gemini/antigravity-cli/settings.json` (for `agy`). Modifying commands, `web_fetch`, and chained commands prompt you for approval first. Catastrophic commands (formatting disks, `rm -rf` on mount roots) and attempts to edit security guardrail configs are blocked outright by `gemini-guard`, and risky commands (downloads piped to shell, inline `node`/`npx`, network tools, flash writes) prompt with a `gemini-guard:` explanation.
 
 ## 7. Give Gemini more access (optional, later)
 
