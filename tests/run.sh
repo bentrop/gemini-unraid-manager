@@ -629,6 +629,8 @@ out=$(env TMUX=/tmp/x,1,0 PATH="$TMP/bin:$PATH" GEMINI_CONFIG_DIR="$LCFG" bash "
 if [ "$st" = 1 ] && [[ "$out" == *"outside tmux"* ]]; then pass "refuses to run inside tmux"; else fail "inside tmux: status $st, '$out'"; fi
 out=$(env -u TMUX GEMINI_API_KEY=x PATH="$TMP/bin:$PATH" GEMINI_CONFIG_DIR="$LCFG" bash "$ROOT/gemini-login" --status 2>&1)
 if [[ "$out" == *"GEMINI_API_KEY"* ]]; then pass "--status with API key"; else fail "--status with API key: got '$out'"; fi
+out=$(env -u TMUX -u GEMINI_API_KEY GOOGLE_GENAI_USE_VERTEXAI=true GOOGLE_CLOUD_PROJECT=my-proj GOOGLE_CLOUD_LOCATION=europe-west4 PATH="$TMP/bin:$PATH" GEMINI_CONFIG_DIR="$LCFG" bash "$ROOT/gemini-login" --status 2>&1)
+if [[ "$out" == *"Vertex AI"*"my-proj"*"europe-west4"* ]]; then pass "--status with Vertex AI"; else fail "--status with Vertex AI: got '$out'"; fi
 
 # ── Settings merge ───────────────────────────────────────────────────────────
 echo "settings merge"

@@ -4,15 +4,17 @@
 # Node.js is included for @google/gemini-cli and also enables `npx`-based MCP servers.
 FROM node:22-bookworm-slim
 
-# Pin or select the Gemini CLI version (defaults to latest; override for reproducible builds).
+# Defaults to latest for both CLIs; pass --build-arg to pin specific versions
+# (e.g. --build-arg GEMINI_CLI_VERSION=0.x.y --build-arg AGY_VERSION=1.x.y).
 ARG GEMINI_CLI_VERSION=latest
+ARG AGY_VERSION=""
 
 # Docker CLI only (Debian's docker.io would pull in dockerd, containerd, runc).
 COPY --from=docker:28-cli /usr/local/bin/docker /usr/local/bin/docker
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       tini tmux git curl ca-certificates openssh-client \
-      ripgrep jq procps \
+      ripgrep jq procps unzip xz-utils \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # Install Gemini CLI (@google/gemini-cli)
@@ -23,10 +25,16 @@ RUN npm install -g "@google/gemini-cli@${GEMINI_CLI_VERSION}" \
 # Install Antigravity CLI (agy) into /opt/agy-install so the binary lives
 # outside /root (which Unraid bind-mounts at runtime) and expose it at /usr/local/bin/agy.
 RUN mkdir -p /opt/agy-install \
-    && HOME=/opt/agy-install curl -fsSL https://antigravity.google/cli/install.sh | HOME=/opt/agy-install bash \
-    && AGY_BIN=$(find /opt/agy-install -type f -name agy -perm /111 | head -1) \
+    && if [ -n "$AGY_VERSION" ]; then \
+         curl -fsSL https://antigravity.google/cli/install.sh | HOME=/opt/agy-install AGY_VERSION="$AGY_VERSION" VERSION="$AGY_VERSION" bash; \
+       else \
+         curl -fsSL https://antigravity.google/cli/install.sh | HOME=/opt/agy-install bash; \
+       fi \
+    && AGY_BIN=$(find /opt/agy-install \( -type f -o -type l \) -name agy | head -1) \
     && test -n "$AGY_BIN" \
-    && ln -sf "$AGY_BIN" /usr/local/bin/agy \
+    && AGY_REAL=$(readlink -f "$AGY_BIN") \
+    && test -x "$AGY_REAL" \
+    && ln -sf "$AGY_REAL" /usr/local/bin/agy \
     && agy --version
 
 # Ship the base GEMINI.md, snippets, policies, agy configs, generator and helpers inside the image.

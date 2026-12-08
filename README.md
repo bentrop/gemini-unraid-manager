@@ -55,8 +55,18 @@ confirm, to fix things.
 
 ## Quick Start
 
-Step by step, including console and login:
-**[docs/getting-started.md](docs/getting-started.md)**. The short version:
+Step by step, including Compose Manager Plus, Unraid XML template, console, and login:
+**[docs/getting-started.md](docs/getting-started.md)**.
+
+### Option A: Unraid Compose Manager Plus (recommended if you use Compose)
+
+1. In the Unraid web UI, go to **Docker** → scroll down to **Compose** → **Add New Stack** and name it `gemini-unraid-manager`.
+2. Click the gear icon → **Edit Stack** → **Compose File**, and paste [compose.yaml](compose.yaml).
+3. Review `AGENT_CLI` (`gemini` or `agy`), `TZ`, and the appdata paths (`/mnt/user/appdata/...` — change if your appdata lives on e.g. `/mnt/cache/appdata`).
+4. Click **Save Changes**, then **Compose Up**.
+5. Click the container icon in the Docker tab → **Console** to complete Google sign-in once (or set `GEMINI_API_KEY` / Vertex AI variables in `compose.yaml`).
+
+### Option B: Unraid Docker XML template
 
 1. Build locally or pull `ghcr.io/bentrop/gemini-unraid-manager:beta` and load `unraid-template.xml` into Unraid.
 2. Review the mounts (boot drive read-only, no shares by default) and apply.
@@ -153,11 +163,15 @@ The `## Custom` section at the bottom of `/workspace/GEMINI.md` is yours. Add se
 | `GEMINI_LANG` | *(empty)* | Response language (e.g. `de`, `fr`, `es`). Empty = English |
 | `GEMINI_MODEL` | *(empty)* | Optional. Override Gemini model (e.g. `gemini-2.5-pro`) |
 | `GEMINI_API_KEY` | *(empty)* | Optional. Bill usage to a Google AI Studio API key instead of OAuth login |
+| `GOOGLE_GENAI_USE_VERTEXAI` | *(empty)* | Optional. Set to `true` to use Google Cloud Vertex AI |
+| `GOOGLE_CLOUD_PROJECT` | *(empty)* | Optional. GCP project ID for Vertex AI |
+| `GOOGLE_CLOUD_LOCATION` | *(empty)* | Optional. GCP region for Vertex AI (e.g. `us-central1`, `europe-west4`, `global`) |
+| `GOOGLE_API_KEY` | *(empty)* | Optional. Vertex AI Express Mode / Google API key |
 | `HOST_HELPER_IMAGE` | `alpine:3.21` | Image for the helper container behind `host`. Pulled on start |
 
 ## Building and Testing Locally
 
-The image is `node:22-bookworm-slim` plus `@google/gemini-cli`, the Docker CLI, tmux, git, ssh, ripgrep, and jq. Because Node.js is present in the runtime image, MCP servers launched via `npx` also work inside this container.
+The image is `node:22-bookworm-slim` plus `@google/gemini-cli`, Antigravity CLI (`agy`), the Docker CLI, tmux, git, ssh, ripgrep, and jq. Because Node.js is present in the runtime image, MCP servers launched via `npx` also work inside this container. Both CLIs default to `latest` at build time; you can pin either one via `--build-arg GEMINI_CLI_VERSION=<ver>` and/or `--build-arg AGY_VERSION=<ver>`.
 
 ```bash
 # On the Unraid terminal. Uses the appdata location configured under Settings → Docker.

@@ -50,7 +50,12 @@ print_status() {   # $1: all | warn
     return 0
   fi
   if [ "${GOOGLE_GENAI_USE_VERTEXAI:-}" = "true" ] || [ -n "${GOOGLE_API_KEY:-}" ]; then
-    [ "$1" = all ] && echo "Login: Vertex AI / Google API key."
+    if [ "$1" = all ]; then
+      local vinfo="Vertex AI"
+      [ -n "${GOOGLE_CLOUD_PROJECT:-}" ] && vinfo="${vinfo} (project: ${GOOGLE_CLOUD_PROJECT}${GOOGLE_CLOUD_LOCATION:+, location: ${GOOGLE_CLOUD_LOCATION}})"
+      [ -n "${GOOGLE_API_KEY:-}" ] && vinfo="${vinfo} [GOOGLE_API_KEY]"
+      echo "Login: ${vinfo}."
+    fi
     return 0
   fi
   if [ "$CLI" = "agy" ]; then
@@ -142,5 +147,8 @@ echo
 if [ "$CLI" = "gemini" ] && [ -f "$CREDS" ]; then
   rm -f "$CREDS"
   echo "Cleared cached OAuth credentials ($CREDS)."
+elif [ "$CLI" = "agy" ]; then
+  echo "Note: to switch or sign out of a Google account in Antigravity CLI, run /logout or /login inside agy."
+  echo "Restarting the agy session now..."
 fi
 restart_session

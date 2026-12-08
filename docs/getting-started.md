@@ -11,7 +11,27 @@ what it is not; this page only covers the how.
 - A browser on any device for the OAuth login (if not using an API key), and a terminal (the Unraid web UI's console is enough).
 - The willingness to read what Gemini proposes before you approve it. If you would not do the same work yourself on the command line, stop here.
 
-## 2. Install the template
+## 2. Install on Unraid
+
+### Option A: Unraid Compose Manager Plus
+
+If you use the **Docker Compose Manager** / **Compose Manager Plus** plugin on Unraid:
+
+1. Open the Unraid web UI → **Docker** tab → scroll to the **Compose** section → click **Add New Stack**.
+2. Name the stack `gemini-unraid-manager` and click **OK**.
+3. Click the gear icon next to the stack → **Edit Stack** → **Compose File**.
+4. Paste the contents of [`compose.yaml`](../compose.yaml) into the editor.
+5. Check the settings before saving:
+   - **`AGENT_CLI`**: `gemini` (`@google/gemini-cli`, default) or `agy` (Antigravity CLI).
+   - **Volume paths**: change `/mnt/user/appdata/gemini-unraid-manager/...` if your appdata share lives on a specific pool (e.g. `/mnt/cache/appdata/...`). Touching a non-existent path under `/mnt/user` causes Unraid to create a new share.
+   - **`TZ` / `GEMINI_LANG`**: set your timezone (e.g. `Europe/Berlin`) and optional response language.
+   - **Auth**: leave API key / Vertex AI variables commented out to sign in with your Google account via OAuth, or uncomment `GEMINI_API_KEY` / Vertex AI variables as needed.
+   - **Building locally instead of GHCR**: clone the repo into appdata (e.g. `/mnt/user/appdata/gemini-unraid-manager-src`), comment out `image:` (or keep a local tag), and uncomment the `build:` block in `compose.yaml`.
+6. Click **Save Changes**, then click **Compose Up**.
+
+The `net.unraid.docker.*` labels in `compose.yaml` automatically wire up the container icon and `bash` Console button in Unraid's Docker tab.
+
+### Option B: Unraid Docker XML template
 
 Either build the image locally (see [README](../README.md#building-and-testing-locally)) or pull `ghcr.io/bentrop/gemini-unraid-manager:beta`, and load `unraid-template.xml` into Unraid's Docker tab (**Add Container**).
 

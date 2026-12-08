@@ -1,0 +1,73 @@
+# Docker Compose stack for Unraid Compose Manager / Compose Manager Plus
+#
+# Quick setup in Unraid:
+#   1. Docker tab -> Compose -> Add New Stack -> name it "gemini-unraid-manager"
+#   2. Paste this file into the Compose File editor
+#   3. Adjust appdata paths if yours is not /mnt/user/appdata (e.g. /mnt/cache/appdata)
+#   4. Choose AGENT_CLI: "gemini" (@google/gemini-cli) or "agy" (Antigravity CLI)
+#   5. Click "Compose Up", then click the container icon -> Console to sign in
+
+services:
+  gemini-unraid-manager:
+    image: ghcr.io/bentrop/gemini-unraid-manager:beta
+    # To build locally from a cloned repo instead of pulling from GHCR, comment out
+    # `image:` above (or keep it as the local tag name) and uncomment `build:`:
+    # build:
+    #   context: /mnt/user/appdata/gemini-unraid-manager-src
+    #   args:
+    #     GEMINI_CLI_VERSION: latest
+    #     AGY_VERSION: ""
+    container_name: gemini-unraid-manager
+    hostname: gemini-unraid-manager
+    restart: unless-stopped
+    privileged: false
+    stdin_open: true
+    tty: true
+
+    # Unraid Docker tab metadata (used by Compose Manager Plus)
+    labels:
+      net.unraid.docker.managed: composeman
+      net.unraid.docker.shell: bash
+      net.unraid.docker.icon: https://raw.githubusercontent.com/bentrop/gemini-unraid-manager/main/assets/icon.png
+
+    environment:
+      # Which CLI runs inside tmux: "gemini" (@google/gemini-cli) or "agy" (Antigravity CLI)
+      AGENT_CLI: gemini
+      TZ: UTC
+      # Optional response language (e.g. de, fr, es). Empty = English.
+      GEMINI_LANG: ""
+      # Optional model override (e.g. gemini-2.5-pro). Empty = CLI default.
+      GEMINI_MODEL: ""
+      # Resume last conversation on container start (--resume for gemini, --continue for agy)
+      CONTINUE: "true"
+      TMUX_SESSION: main
+      HOST_HELPER_IMAGE: alpine:3.21
+
+      # ── Authentication (leave all empty to use interactive Google OAuth login) ──
+      # Google AI Studio API key:
+      # GEMINI_API_KEY: ""
+
+      # Google Cloud Vertex AI (uncomment and fill if using Vertex AI):
+      # GOOGLE_GENAI_USE_VERTEXAI: "true"
+      # GOOGLE_CLOUD_PROJECT: ""
+      # GOOGLE_CLOUD_LOCATION: "us-central1"
+      # GOOGLE_API_KEY: ""
+
+    volumes:
+      # Persisted home directory (~/.gemini settings, policies, hooks, OAuth credentials, history).
+      # Tip: a cache-only (exclusive) appdata share avoids FUSE overhead.
+      - /mnt/user/appdata/gemini-unraid-manager/home:/root:rw
+      # Working directory where GEMINI.md is auto-generated on every start.
+      - /mnt/user/appdata/gemini-unraid-manager/workspace:/workspace:rw
+      # Required for container management and `host` command execution.
+      - /var/run/docker.sock:/var/run/docker.sock:rw
+      # Flash drive: read-only by default. Change :ro to :rw to allow plugin/template/config edits.
+      - /boot:/host/boot:ro
+
+      # ── Optional mounts (uncomment as needed; read-only recommended) ──
+      # Inspect other containers' configs and logs:
+      # - /mnt/user/appdata:/appdata:ro
+      # Give Gemini visibility into a specific share:
+      # - /mnt/user/Media:/media:ro
+      # Mount a Google Cloud service account key if using Vertex AI ADC:
+      # - /mnt/user/appdata/gemini-unraid-manager/gcp-key.json:/root/.config/gcloud/application_default_credentials.json:ro

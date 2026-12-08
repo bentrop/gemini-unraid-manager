@@ -41,7 +41,7 @@ The Docker socket gives this container root-equivalent access to your server. Th
   <Category>Tools:System</Category>
   <WebUI/>
   <TemplateURL>https://raw.githubusercontent.com/bentrop/gemini-unraid-manager/main/unraid-template.xml</TemplateURL>
-  <Icon/>
+  <Icon>https://raw.githubusercontent.com/bentrop/gemini-unraid-manager/main/assets/icon.png</Icon>
   <ExtraParams>--hostname gemini-unraid-manager</ExtraParams>
   <DonateText/>
   <DonateLink/>
@@ -54,6 +54,10 @@ The Docker socket gives this container root-equivalent access to your server. Th
   <Config Name="Timezone" Target="TZ" Default="UTC" Mode="" Description="Your timezone (e.g. America/New_York, Europe/Berlin)." Type="Variable" Display="always" Required="false" Mask="false">UTC</Config>
   <Config Name="Language" Target="GEMINI_LANG" Default="" Mode="" Description="Response language (e.g. de, fr, es, nl). Empty = English." Type="Variable" Display="always" Required="false" Mask="false"></Config>
   <Config Name="Gemini API Key" Target="GEMINI_API_KEY" Default="" Mode="" Description="Optional. Leave empty to log in with a Google account (OAuth) from the attached terminal. Set it to bill usage to a Google AI Studio API key instead." Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="Vertex AI: Use Vertex AI" Target="GOOGLE_GENAI_USE_VERTEXAI" Default="" Mode="" Description="Optional. Set to 'true' to authenticate via Google Cloud Vertex AI instead of OAuth or GEMINI_API_KEY." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Vertex AI: GCP Project ID" Target="GOOGLE_CLOUD_PROJECT" Default="" Mode="" Description="Optional. Google Cloud project ID when GOOGLE_GENAI_USE_VERTEXAI=true." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Vertex AI: GCP Location" Target="GOOGLE_CLOUD_LOCATION" Default="" Mode="" Description="Optional. Google Cloud region for Vertex AI (e.g. us-central1, europe-west4, global)." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Vertex AI: Google API Key" Target="GOOGLE_API_KEY" Default="" Mode="" Description="Optional. Vertex AI Express Mode / Google API key (alternative to ADC service account credentials)." Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
   <Config Name="Gemini Model" Target="GEMINI_MODEL" Default="" Mode="" Description="Optional. Override the default Gemini model (e.g. gemini-2.5-pro, gemini-2.5-flash). Leave empty for Gemini CLI's default." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
   <Config Name="Resume Session" Target="CONTINUE" Default="true" Mode="" Description="Resume the last session on start (--resume). Set to false to always start fresh." Type="Variable" Display="advanced" Required="false" Mask="false">true</Config>
   <Config Name="tmux Session Name" Target="TMUX_SESSION" Default="main" Mode="" Description="Name of the persistent tmux session." Type="Variable" Display="advanced" Required="false" Mask="false">main</Config>

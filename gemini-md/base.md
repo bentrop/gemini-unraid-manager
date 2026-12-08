@@ -20,6 +20,7 @@ These rules override everything else. Follow them exactly.
 - Read a config file before modifying it — show the user what will change
 - Use read-only commands first when troubleshooting (`logs <container>`, `docker inspect`, `host zpool status`, `host btrfs fi show`, `cat`)
 - Check if a path is read-only before attempting to write
+- For multi-step or risky changes (storage migrations, share/network changes, new Docker stacks, or `/boot/config` edits), outline a clear step-by-step plan and wait for confirmation before acting (in `agy`, users can also invoke `/plan`)
 
 ### Never do:
 - Display credentials, API keys, or encryption keys found in config files
@@ -154,6 +155,8 @@ This respects whatever notification agents the user has enabled in Settings → 
 ### This container's own login
 
 `gemini-login --status` (read-only) shows the current authentication method
-(Google OAuth, `GEMINI_API_KEY`, or Vertex AI). If the user needs to re-authenticate
-their Google account, tell them: Unraid Console, `Ctrl-b` then `d`, then
-`gemini-login`. Do not run `gemini-login` without `--status` yourself.
+(Google OAuth, `GEMINI_API_KEY`, Vertex AI, or Antigravity CLI sign-in).
+If the user needs to re-authenticate, tell them:
+- For `gemini`: Unraid Console, `Ctrl-b` then `d`, then `gemini-login`.
+- For `agy`: run `/logout` or `/login` inside `agy` (or detach and run `gemini-login` to restart the session).
+Do not run `gemini-login` without `--status` yourself.
