@@ -45,6 +45,6 @@ priority = 150
 # `docker ps && docker stop plex` or `host df; ...` are never auto-approved.
 [[rule]]
 toolName = "run_shell_command"
-commandRegex = "(;|&&|\\|\\||\\$\\(|`)"
+commandRegex = "(;|&&|\\|\\||\\$\\(|`|\\n|>)"
 decision = "ask_user"
 priority = 150

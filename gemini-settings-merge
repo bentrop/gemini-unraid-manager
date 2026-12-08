@@ -37,7 +37,7 @@ if [ "${1:-}" = "--agy-hooks" ] && [ $# -eq 3 ]; then
       # Keep user enable/disable override if set, and safely upgrade old run_command-only matcher.
       if ($user["gemini-guard"] | type) == "object" and (($user["gemini-guard"].PreToolUse? | type) == "array") then
         ($user | .["gemini-guard"].PreToolUse |= map(
-          if (.matcher == "run_command") and ([(.hooks? // [])[].command] | index("/usr/local/bin/gemini-guard") != null)
+          if (.matcher == "run_command" or .matcher == "run_command|write_file|edit_file") and ([(.hooks? // [])[].command] | index("/usr/local/bin/gemini-guard") != null)
           then .matcher = ($defaults["gemini-guard"].PreToolUse[0].matcher)
           else .
           end
