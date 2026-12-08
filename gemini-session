@@ -31,7 +31,7 @@ args=("$@")
 has_history() {
   if [ "$CLI" = "agy" ]; then
     local cache="${AGY_CONFIG_DIR:-$HOME/.gemini/antigravity-cli}/cache/last_conversations.json"
-    [ -s "$cache" ]
+    [ -s "$cache" ] && jq -e 'length > 0' "$cache" >/dev/null 2>&1
   else
     compgen -G "${GEMINI_CONFIG_DIR:-$HOME/.gemini}/tmp/*/chats/*.json" >/dev/null 2>&1
   fi

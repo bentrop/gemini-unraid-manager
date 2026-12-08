@@ -72,14 +72,23 @@ emit_ask() {
 case "$tool" in
   write_file|replace|edit_file|write_to_file|replace_file_content|multi_replace_file_content)
     if [ "$mode" = "agy" ]; then
-      fpath=$(printf '%s' "$payload" | jq -r '.toolCall.args.Path // .toolCall.args.TargetFile // .toolCall.args.path // empty' 2>/dev/null || true)
+      fpath=$(printf '%s' "$payload" | jq -r '.toolCall.args.Path // .toolCall.args.TargetFile // .toolCall.args.FilePath // .toolCall.args.AbsolutePath // .toolCall.args.path // empty' 2>/dev/null || true)
     else
-      fpath=$(printf '%s' "$payload" | jq -r '.tool_input.file_path // .tool_input.path // empty' 2>/dev/null || true)
+      fpath=$(printf '%s' "$payload" | jq -r '.tool_input.file_path // .tool_input.path // .tool_input.TargetFile // empty' 2>/dev/null || true)
     fi
     [ -n "$fpath" ] || emit_pass
-    # Normalise leading ~ and redundant slashes / ./ segments.
+    # Expand leading ~/ and anchor relative paths to the hook payload's cwd (if given).
     home_dir="${HOME:-/root}"
-    norm_path=$(printf '%s\n' "$fpath" | sed -E "s#^~/#${home_dir}/#; s#/+#/#g; s#/(\./)+#/#g")
+    case "$fpath" in
+      \~/*)  fpath="${home_dir}/${fpath#\~/}" ;;
+      /*)    ;;
+      *)
+        hook_cwd=$(printf '%s' "$payload" | jq -r '.cwd // empty' 2>/dev/null || true)
+        [ -n "$hook_cwd" ] && fpath="${hook_cwd%/}/${fpath}"
+        ;;
+    esac
+    # Canonicalise .., ., and // segments even when the target does not exist yet.
+    norm_path=$(realpath -m -- "$fpath" 2>/dev/null || printf '%s\n' "$fpath" | sed -E 's#/+#/#g; s#/(\./)+#/#g')
     # Hard-block edits to the container's own security guardrails (settings, hooks, policies, guard script).
     if printf '%s\n' "$norm_path" | grep -Eq '(^|/)\.gemini/(settings\.json|policies(/|$)|config/hooks\.json|antigravity-cli/settings\.json)|^/usr/local/bin/(gemini-guard|host|boot-mode|logs|entrypoint\.sh|gemini-session|gemini-settings-merge)$|^/etc/bash\.bashrc$'; then
       emit_block "modifying security guardrail configuration ($norm_path)"
@@ -163,7 +172,7 @@ ask_rules=(
   "downloads and runs code from the network|((curl|wget)[^|;&]*\|[[:space:]]*(sudo[[:space:]]+)?${SH}${T}|${SH}[[:space:]]+-c[[:space:]]+${Q}\\\$\((curl|wget)|<\((curl|wget))"
   "decodes and runs hidden code|base64[[:space:]]+(-d|--decode)[^|;&]*\|[[:space:]]*(sudo[[:space:]]+)?${SH}${T}"
   "modifies security guardrail configuration|(>>?[[:space:]]*${Q}[^[:space:];&|]*${GUARD_FILES}|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*${GUARD_FILES})"
-  "runs inline code or downloads packages (possible code execution or exfiltration)|(${INVOKE}(npx${T}|npm[[:space:]]+(install|i|exec|run)${T}|node[[:space:]]+[^;&|]*(-e|--eval|-p|--print)${T}|python3?[[:space:]]+[^;&|]*-c${T}))"
+  "runs inline code or downloads packages (possible code execution or exfiltration)|(${INVOKE}(npx${T}|npm[[:space:]]+(install|i|exec|run)${T}|node[[:space:]]+[^;&|]*((-e|-p)${T}|(--eval|--print)(=|${T}))|python3?[[:space:]]+[^;&|]*-c${T}))"
   "reaches the network (possible data exfiltration)|(${NET_CALL}|${B}${RSYNC_REMOTE})"
   "starts a container with host-level access|${B}docker[[:space:]]+(run|create)[^;&|]*${DOCKER_HOSTY}"
   "deletes container data|(${B}docker[[:space:]]+(rm|rmi|system[[:space:]]+prune|(volume|image|container|network)[[:space:]]+(rm|prune))${T}|${B}docker[[:space:]]+compose[[:space:]]+down[^;&|]*[[:space:]](-v|--volumes)${T})"

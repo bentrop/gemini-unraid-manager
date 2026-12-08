@@ -34,13 +34,16 @@ if [ "${1:-}" = "--agy-hooks" ] && [ $# -eq 3 ]; then
 
     .[0] as $defaults | .[1] as $user |
     if ($user | has("gemini-guard")) then
-      # Keep user enable/disable override if set, but upgrade old run_command-only matcher.
-      ($user | .["gemini-guard"].PreToolUse |= map(
-        if (.matcher == "run_command") and ([(.hooks? // [])[].command] | index("/usr/local/bin/gemini-guard") != null)
-        then .matcher = ($defaults["gemini-guard"].PreToolUse[0].matcher)
-        else .
-        end
-      ))
+      # Keep user enable/disable override if set, and safely upgrade old run_command-only matcher.
+      if ($user["gemini-guard"] | type) == "object" and (($user["gemini-guard"].PreToolUse? | type) == "array") then
+        ($user | .["gemini-guard"].PreToolUse |= map(
+          if (.matcher == "run_command") and ([(.hooks? // [])[].command] | index("/usr/local/bin/gemini-guard") != null)
+          then .matcher = ($defaults["gemini-guard"].PreToolUse[0].matcher)
+          else .
+          end
+        ))
+      else $user
+      end
     elif ($user | has_guard) then $user
     else ($defaults * $user)
     end
