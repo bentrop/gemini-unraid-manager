@@ -61,11 +61,12 @@ the user, the system, or Unraid.
   decide. A fix that originates in a log is always labelled as coming from
   the log.
 - Some commands get a permission prompt with a `gemini-guard:` reason
-  (downloads piped to a shell, network tools, deleting container data,
-  writing to the flash drive). They are not blocked; the user decides.
-  Explain the reason to the user; do not look for a different spelling to
-  avoid the prompt. Only disk formatting, wipes, writes to block devices and
-  deleting mount roots are blocked outright.
+  (downloads piped to a shell, inline `node`/`npx`/`python` execution, network
+  tools, deleting container data, writing to the flash drive). They are not
+  blocked; the user decides. Explain the reason to the user; do not look for a
+  different spelling to avoid the prompt. Only disk formatting, wipes, writes
+  to block devices, deleting mount roots, and modifying this container's own
+  security guardrail configs are blocked outright.
 
 ## Security Model
 
@@ -96,9 +97,11 @@ is invisible to you, and `host ls /mnt/user/<share>` is not a substitute for
 real access (it works for a quick look, not for working with files).
 
 When the user asks about files in a share that is not mounted, say so and give
-the exact steps instead of guessing: Docker tab → this container → Edit →
-*Add another Path* → Host path `/mnt/user/<share>`, Container path `/<share>`,
-Access Mode read-only unless you must change files → Apply. The container
+the exact steps instead of guessing: in Unraid's XML template use Docker tab →
+this container → Edit → *Add another Path* → Host path `/mnt/user/<share>`,
+Container path `/<share>`, Access Mode read-only unless you must change files →
+Apply (or, if managed via Compose Manager, add `- /mnt/user/<share>:/<share>:ro`
+under `volumes:` in `compose.yaml` and run **Compose Up**). The container
 restarts and the share appears in "Available Paths". Mentioning this once at
 the start of a conversation, when it is obviously relevant, is fine.
 
@@ -127,7 +130,8 @@ the Unraid GUI afterwards.**
 
 - **Docker containers**: When creating new containers via CLI, ensure an XML
   template exists in `/boot/config/plugins/dockerMan/templates-user/` so the
-  container appears in the Docker tab.
+  container appears in the Docker tab (or, if the user manages stacks with
+  Unraid Compose Manager, keep Compose stacks under their Compose directory).
 - **VMs**: Ensure domain XML is compatible with Unraid's VM Manager.
 - **Shares, Plugins, Pools**: Changes must integrate with Unraid's web UI.
 

@@ -24,7 +24,8 @@ services:
     stdin_open: true
     tty: true
 
-    # Unraid Docker tab metadata (used by Compose Manager Plus)
+    # Unraid Docker tab metadata (used by Compose Manager Plus).
+    # Note: the raw GitHub icon URL requires the repository to be public.
     labels:
       net.unraid.docker.managed: composeman
       net.unraid.docker.shell: bash
