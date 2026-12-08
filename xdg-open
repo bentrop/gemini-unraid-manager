@@ -1,0 +1,27 @@
+#!/bin/bash
+# xdg-open — captures OAuth login URLs opened by `agy` (or `gemini`) inside
+# this headless container so users get a single, unbroken, clickable URL
+# instead of fighting wrapped TUI text inside tmux.
+set -euo pipefail
+
+url="${1:-}"
+[ -n "$url" ] || exit 0
+
+case "$url" in
+  https://*|http://*)
+    dest="${LOGIN_URL_FILE:-/tmp/login-url.txt}"
+    umask 077
+    printf '%s\n' "$url" > "$dest"
+    # Surface the clean single-line URL in the container's Docker log
+    # (Unraid Docker tab -> Logs) when PID 1's stdout is writable.
+    if [ "${XDG_OPEN_NO_LOG:-0}" != "1" ] && [ -w /proc/1/fd/1 ]; then
+      {
+        echo ""
+        echo "=== Sign-in URL (open in any browser, then paste the code in Console) ==="
+        echo "$url"
+        echo "========================================================================="
+      } > /proc/1/fd/1 2>/dev/null || true
+    fi
+    ;;
+esac
+exit 0

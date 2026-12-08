@@ -1,6 +1,6 @@
 # ── runtime ──────────────────────────────────────────────────────────────────
-# Supports both Gemini CLI (@google/gemini-cli) and Antigravity CLI (agy),
-# selectable at runtime via AGENT_CLI=gemini|agy (default: gemini).
+# Supports both Antigravity CLI (agy, default) and Gemini CLI (@google/gemini-cli),
+# selectable at runtime via AGENT_CLI=agy|gemini.
 # Node.js is included for @google/gemini-cli and also enables `npx`-based MCP servers.
 FROM node:22-bookworm-slim
 
@@ -47,14 +47,19 @@ COPY tmux.conf             /usr/local/share/gemini-unraid-manager/tmux.conf
 COPY bashrc                /usr/local/share/gemini-unraid-manager/bashrc
 RUN printf '\n' >> /etc/bash.bashrc && cat /usr/local/share/gemini-unraid-manager/bashrc >> /etc/bash.bashrc
 COPY settings.json         /usr/local/share/gemini-unraid-manager/settings.json
-COPY entrypoint.sh generate-gemini-md.sh host boot-mode logs gemini-guard gemini-session gemini-settings-merge gemini-login /usr/local/bin/
+COPY entrypoint.sh generate-gemini-md.sh host boot-mode logs gemini-guard gemini-session gemini-settings-merge gemini-login xdg-open /usr/local/bin/
 RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/generate-gemini-md.sh \
              /usr/local/bin/host /usr/local/bin/boot-mode /usr/local/bin/logs /usr/local/bin/gemini-guard \
              /usr/local/bin/gemini-session /usr/local/bin/gemini-settings-merge \
-             /usr/local/bin/gemini-login
+             /usr/local/bin/gemini-login /usr/local/bin/xdg-open
 
-# NO_BROWSER=true ensures headless OAuth prints the login URL cleanly in the terminal.
-ENV AGENT_CLI=gemini \
+# - AGENT_CLI=agy: default for Google AI Pro/Ultra consumer subscriptions; use `gemini` for API key / Vertex AI / Enterprise.
+# - BROWSER=/usr/local/bin/xdg-open: captures clean single-line OAuth URLs for Console & Docker Logs.
+# - GEMINI_FORCE_FILE_STORAGE=true: avoids Linux desktop keychain failures inside Docker for gemini-cli.
+# - NO_BROWSER=true: prevents headless browser-launch hangs.
+ENV AGENT_CLI=agy \
+    BROWSER=/usr/local/bin/xdg-open \
+    GEMINI_FORCE_FILE_STORAGE=true \
     NO_BROWSER=true \
     TERM=xterm-256color \
     LANG=C.UTF-8 \

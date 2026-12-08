@@ -1,18 +1,74 @@
 #!/bin/bash
-# gemini-login — check authentication status or restart the active CLI
-# (`gemini` or `agy`) in the tmux session to re-authenticate.
+# gemini-login — check authentication status, print an unwrapped sign-in URL,
+# or restart the active CLI (`agy` or `gemini`) in the tmux session.
 #
-#   gemini-login             clear stale OAuth credentials (for gemini-cli) and
-#                            restart the agent in tmux (run outside tmux: Ctrl-b d first)
-#   gemini-login --status    print the current authentication state
-#   gemini-login --warn      print a warning only when credentials look expired
-#                            without a refresh token
+#   gemini-login                clear stale OAuth credentials (for gemini-cli) and
+#                               restart the agent in tmux (run outside tmux: Ctrl-b d first)
+#   gemini-login --status       print the current authentication state
+#   gemini-login --warn         print a warning only when credentials look expired
+#                               without a refresh token
+#   gemini-login --url          print the unwrapped sign-in URL (from xdg-open capture
+#                               or unwrapped from the active tmux pane)
+#   gemini-login --pending-url  print the URL only while the tmux pane is actively
+#                               waiting on an OAuth sign-in screen (used by bashrc)
 set -u
 
 SESSION="${TMUX_SESSION:-main}"
-CLI="${AGENT_CLI:-gemini}"
+CLI="${AGENT_CLI:-agy}"
 CFG="${GEMINI_CONFIG_DIR:-$HOME/.gemini}"
 CREDS="$CFG/oauth_creds.json"
+URL_FILE="${LOGIN_URL_FILE:-/tmp/login-url.txt}"
+
+# Extract and unwrap a Google OAuth URL from captured terminal text (strips
+# leading TUI padding spaces on wrapped continuation lines).
+unwrap_oauth_url() {
+  awk '
+    /https:\/\/accounts\.google\.com\/o\/oauth2\// {
+      sub(/^.*https:\/\/accounts\.google\.com\//, "https://accounts.google.com/")
+      sub(/[[:space:]]+$/, "")
+      url = $0
+      capturing = 1
+      next
+    }
+    capturing {
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "")
+      if ($0 == "" || $0 ~ /[[:space:]]/) {
+        capturing = 0
+      } else {
+        url = url $0
+      }
+    }
+    END { if (url != "") print url }
+  '
+}
+
+pane_text() {
+  if [ -n "${LOGIN_PANE_FIXTURE:-}" ] && [ -r "$LOGIN_PANE_FIXTURE" ]; then
+    cat "$LOGIN_PANE_FIXTURE"
+  elif command -v tmux >/dev/null 2>&1 && tmux has-session -t "=$SESSION" 2>/dev/null; then
+    tmux capture-pane -p -t "=$SESSION" 2>/dev/null || true
+  fi
+}
+
+print_url() {   # $1: any | pending
+  local pane url=""
+  pane=$(pane_text)
+  if [ "$1" = "pending" ]; then
+    if ! printf '%s\n' "$pane" | grep -qE 'accounts\.google\.com/o/oauth2|authorization code'; then
+      # Not on a sign-in screen anymore; clean up any stale captured URL.
+      rm -f "$URL_FILE" 2>/dev/null || true
+      return 0
+    fi
+  fi
+  if [ -s "$URL_FILE" ]; then
+    url=$(head -1 "$URL_FILE" | tr -d '\r\n')
+  fi
+  if [ -z "$url" ] && [ -n "$pane" ]; then
+    url=$(printf '%s\n' "$pane" | unwrap_oauth_url)
+  fi
+  [ -n "$url" ] && printf '%s\n' "$url"
+  return 0
+}
 
 # Prints "<state> [<expiry ms>]", state: ok|refreshable|expired|none
 login_state() {
@@ -63,7 +119,7 @@ print_status() {   # $1: all | warn
       if [ -d "${AGY_CONFIG_DIR:-$HOME/.gemini/antigravity-cli}" ] && [ -n "$(find "${AGY_CONFIG_DIR:-$HOME/.gemini/antigravity-cli}" -maxdepth 2 -type f \( -name '*auth*' -o -name '*cred*' -o -name '*token*' \) 2>/dev/null)" ]; then
         echo "Login: Antigravity CLI (agy) — signed in via Google account."
       else
-        echo "Login: Antigravity CLI (agy) — attach to complete Google sign-in once (or set GEMINI_API_KEY)."
+        echo "Login: Antigravity CLI (agy) — open Console to complete Google sign-in once (or set GEMINI_API_KEY)."
       fi
     fi
     return 0
@@ -82,7 +138,7 @@ print_status() {   # $1: all | warn
       echo "Login: Google OAuth token EXPIRED on $(fmt_date "$exp") with no refresh token."
       echo "       Re-authenticate: detach (Ctrl-b d) and run gemini-login" ;;
     none)
-      [ "$1" = all ] && echo "Login: not logged in yet — attach and complete the Google sign-in once (or set GEMINI_API_KEY)" ;;
+      [ "$1" = all ] && echo "Login: not logged in yet — set GEMINI_API_KEY / Vertex AI, or switch to AGENT_CLI=agy for Google AI Pro/Ultra." ;;
   esac
   return 0
 }
@@ -127,9 +183,11 @@ restart_session() {
 }
 
 case "${1:-}" in
-  --status) print_status all; exit 0 ;;
-  --warn)   print_status warn; exit 0 ;;
-  -h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 0 ;;
+  --status)      print_status all; exit 0 ;;
+  --warn)        print_status warn; exit 0 ;;
+  --url)         print_url any; exit 0 ;;
+  --pending-url) print_url pending; exit 0 ;;
+  -h|--help)     awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 0 ;;
 esac
 
 if [ -n "${TMUX:-}" ]; then
@@ -151,4 +209,5 @@ elif [ "$CLI" = "agy" ]; then
   echo "Note: to switch or sign out of a Google account in Antigravity CLI, run /logout or /login inside agy."
   echo "Restarting the agy session now..."
 fi
+rm -f "$URL_FILE" 2>/dev/null || true
 restart_session

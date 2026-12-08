@@ -4,7 +4,8 @@
 #   1. Docker tab -> Compose -> Add New Stack -> name it "gemini-unraid-manager"
 #   2. Paste this file into the Compose File editor
 #   3. Adjust appdata paths if yours is not /mnt/user/appdata (e.g. /mnt/cache/appdata)
-#   4. Choose AGENT_CLI: "gemini" (@google/gemini-cli) or "agy" (Antigravity CLI)
+#   4. Choose AGENT_CLI: "agy" (Antigravity CLI, default for Google AI Pro/Ultra)
+#      or "gemini" (@google/gemini-cli for GEMINI_API_KEY / Vertex AI / Enterprise)
 #   5. Click "Compose Up", then click the container icon -> Console to sign in
 
 services:
@@ -32,8 +33,10 @@ services:
       net.unraid.docker.icon: https://raw.githubusercontent.com/bentrop/gemini-unraid-manager/main/assets/icon.png
 
     environment:
-      # Which CLI runs inside tmux: "gemini" (@google/gemini-cli) or "agy" (Antigravity CLI)
-      AGENT_CLI: gemini
+      # Which CLI runs inside tmux:
+      #   "agy"    -> Antigravity CLI (default; supports Google AI Pro/Ultra sign-in & API key)
+      #   "gemini" -> Gemini CLI (@google/gemini-cli; for GEMINI_API_KEY, Vertex AI, or Enterprise)
+      AGENT_CLI: agy
       TZ: UTC
       # Optional response language (e.g. de, fr, es). Empty = English.
       GEMINI_LANG: ""

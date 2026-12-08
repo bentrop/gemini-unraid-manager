@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: shellcheck
-        run: shellcheck -s bash entrypoint.sh generate-gemini-md.sh host boot-mode logs gemini-guard gemini-session gemini-settings-merge gemini-login bashrc tests/run.sh
+        run: shellcheck -s bash entrypoint.sh generate-gemini-md.sh host boot-mode logs gemini-guard gemini-session gemini-settings-merge gemini-login xdg-open bashrc tests/run.sh
 
       - name: Scanner and guard tests
         run: bash tests/run.sh
@@ -78,7 +78,9 @@ jobs:
           docker run --rm gemini-unraid-manager:smoke bash -c 'echo "{\"tool_name\":\"write_file\",\"tool_input\":{\"file_path\":\"/root/.gemini/settings.json\"}}" | gemini-guard; test $? -eq 2'
           docker run --rm gemini-unraid-manager:smoke bash -c 'echo "{\"toolCall\":{\"name\":\"write_file\",\"args\":{\"Path\":\"/root/.gemini/config/hooks.json\"}}}" | gemini-guard | jq -e ".decision == \"deny\""'
           docker run --rm gemini-unraid-manager:smoke bash -c 'logs; test $? -eq 64'
-          docker run --rm gemini-unraid-manager:smoke bash -c 'gemini-login --status | grep -q "not logged in"'
+          docker run --rm gemini-unraid-manager:smoke bash -c 'gemini-login --status | grep -q "Google sign-in"'
+          docker run --rm gemini-unraid-manager:smoke bash -c 'AGENT_CLI=gemini gemini-login --status | grep -q "not logged in"'
+          docker run --rm gemini-unraid-manager:smoke bash -c 'XDG_OPEN_NO_LOG=1 xdg-open "https://accounts.google.com/o/oauth2/auth?test=1" && test "$(gemini-login --url)" = "https://accounts.google.com/o/oauth2/auth?test=1"'
           # No /host/boot in CI: the guard stays silent on a flash-drive write (the kernel refuses it at runtime).
           docker run --rm gemini-unraid-manager:smoke bash -c 'out=$(echo "{\"tool_input\":{\"command\":\"host sh -c \\\"echo x > /boot/config/go\\\"\"}}" | gemini-guard); test $? -eq 0 && test -z "$out"'
           # With a read-write /host/boot (fixture mountinfo) the same command must ask, proving the mountinfo check works inside the image.

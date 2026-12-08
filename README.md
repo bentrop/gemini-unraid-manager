@@ -48,7 +48,7 @@ confirm, to fix things.
 
 ## Features
 
-- **Dual CLI support (`AGENT_CLI`)** — ships both `@google/gemini-cli` (`AGENT_CLI=gemini`, default) and Antigravity CLI (`AGENT_CLI=agy`) in one image; both read `/workspace/GEMINI.md` and run behind the same `gemini-guard` safety rules
+- **Dual CLI support (`AGENT_CLI`)** — ships both Antigravity CLI (`AGENT_CLI=agy`, default for Google AI Pro/Ultra) and `@google/gemini-cli` (`AGENT_CLI=gemini` for `GEMINI_API_KEY`, Vertex AI, or Enterprise) in one image; both read `/workspace/GEMINI.md` and run behind the same `gemini-guard` safety rules
 - **Auto-discovery** — on every start, scans your Unraid server and writes a `GEMINI.md` with your storage topology, containers, VMs, plugins, User Scripts and network config
 - **Safe defaults** — boot drive read-only, no shares mounted, bridge networking. The user opts in to more access
 - **Defense in depth** — ships `disableYoloMode` + split Policy Engine rules (`unraid-manager-security.toml` refreshed on start + user-editable `unraid-manager-allow.toml`) for `gemini`, `toolPermission: "strict"` + permission lists for `agy`, and a dual-protocol `gemini-guard` hook (`BeforeTool` / `PreToolUse`) that protects both shell commands and file-write tools against catastrophic operations, guardrail self-tampering, and unprompted exfiltration
@@ -59,16 +59,17 @@ confirm, to fix things.
 
 ## Choosing a CLI (`AGENT_CLI`)
 
-Both CLIs are installed in the image and share `/workspace/GEMINI.md`, `host`, `logs`, and `gemini-guard`. Pick one with `AGENT_CLI=gemini` or `AGENT_CLI=agy` (you can switch at any time without rebuilding):
+Both CLIs are installed in the image and share `/workspace/GEMINI.md`, `host`, `logs`, and `gemini-guard`. Pick one with `AGENT_CLI=agy` (default) or `AGENT_CLI=gemini` (you can switch at any time without rebuilding):
 
-| | `AGENT_CLI=gemini` (default) | `AGENT_CLI=agy` |
+| | `AGENT_CLI=agy` (default) | `AGENT_CLI=gemini` |
 |---|---|---|
-| **CLI** | [Gemini CLI](https://github.com/google-gemini/gemini-cli) (`@google/gemini-cli`, Apache 2.0) | [Antigravity CLI](https://antigravity.google) (`agy`, native binary) |
-| **Config** | `~/.gemini/settings.json` + `~/.gemini/policies/` | `~/.gemini/antigravity-cli/settings.json` + `~/.gemini/config/hooks.json` |
-| **Approval baseline** | `--approval-mode default`, `security.disableYoloMode: true` | `toolPermission: "strict"` |
-| **Guard hook** | `BeforeTool` (`exit 2` block / `decision: "ask"`) | `PreToolUse` (`decision: "deny"` / `decision: "force_ask"`) |
-| **Session resume** | `--resume` | `--continue` |
-| **Highlights** | Open-source, TOML Policy Engine, Google OAuth / API key / Vertex AI | Antigravity slash commands (`/plan`, `/grill-me`, `/goal`), skills/plugins, `force_ask` |
+| **CLI** | [Antigravity CLI](https://antigravity.google) (`agy`, native binary) | [Gemini CLI](https://github.com/google-gemini/gemini-cli) (`@google/gemini-cli`, Apache 2.0) |
+| **Best for** | **Google AI Pro / Ultra** consumer subscriptions & API keys | `GEMINI_API_KEY` (AI Studio), **Vertex AI**, or **Enterprise Code Assist** |
+| **Config** | `~/.gemini/antigravity-cli/settings.json` + `~/.gemini/config/hooks.json` | `~/.gemini/settings.json` + `~/.gemini/policies/` |
+| **Approval baseline** | `toolPermission: "strict"` | `--approval-mode default`, `security.disableYoloMode: true` |
+| **Guard hook** | `PreToolUse` (`decision: "deny"` / `decision: "force_ask"`) | `BeforeTool` (`exit 2` block / `decision: "ask"`) |
+| **Session resume** | `--continue` | `--resume` |
+| **Highlights** | Consumer Google Sign-In, `/plan`, `/grill-me`, `/goal`, skills/plugins, `force_ask` | Open-source, TOML Policy Engine, `web_fetch` / compound-command rules |
 
 ## Quick Start
 
@@ -173,7 +174,7 @@ The `## Custom` section at the bottom of `/workspace/GEMINI.md` is yours. Add se
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `AGENT_CLI` | `gemini` | Which CLI runs in tmux: `gemini` (`@google/gemini-cli`) or `agy` (Antigravity CLI) |
+| `AGENT_CLI` | `agy` | Which CLI runs in tmux: `agy` (Antigravity CLI, default) or `gemini` (`@google/gemini-cli`) |
 | `TZ` | `UTC` | Timezone |
 | `TMUX_SESSION` | `main` | tmux session name |
 | `CONTINUE` | `true` | Resume last session on start (`--resume` for `gemini`, `--continue` for `agy`) |
@@ -204,7 +205,7 @@ sed 's#<Repository>.*</Repository>#<Repository>gemini-unraid-manager:local</Repo
 
 # Scanner and guard tests run without Docker or Unraid:
 bash tests/run.sh
-shellcheck -s bash entrypoint.sh generate-gemini-md.sh host boot-mode logs gemini-guard gemini-session gemini-settings-merge gemini-login bashrc tests/run.sh
+shellcheck -s bash entrypoint.sh generate-gemini-md.sh host boot-mode logs gemini-guard gemini-session gemini-settings-merge gemini-login xdg-open bashrc tests/run.sh
 ```
 
 ## Disclaimer

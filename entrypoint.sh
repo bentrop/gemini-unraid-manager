@@ -3,8 +3,9 @@ set -euo pipefail
 
 SESSION="${TMUX_SESSION:-main}"
 CONTINUE="${CONTINUE:-true}"
-export AGENT_CLI="${AGENT_CLI:-gemini}"
+export AGENT_CLI="${AGENT_CLI:-agy}"
 export HOST_HELPER_IMAGE="${HOST_HELPER_IMAGE:-alpine:3.21}"
+rm -f /tmp/login-url.txt 2>/dev/null || true
 
 case "$AGENT_CLI" in
   gemini|agy) ;;

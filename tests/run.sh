@@ -655,7 +655,7 @@ fi
 echo "gemini-login"
 LCFG="$TMP/logincfg"; mkdir -p "$LCFG"
 now_ms=$(( $(date +%s) * 1000 ))
-login() { env -u TMUX -u GEMINI_API_KEY -u GOOGLE_API_KEY -u GOOGLE_GENAI_USE_VERTEXAI PATH="$TMP/bin:$PATH" GEMINI_CONFIG_DIR="$LCFG" bash "$ROOT/gemini-login" "$@" 2>&1; }
+login() { env -u TMUX -u GEMINI_API_KEY -u GOOGLE_API_KEY -u GOOGLE_GENAI_USE_VERTEXAI AGENT_CLI=gemini PATH="$TMP/bin:$PATH" GEMINI_CONFIG_DIR="$LCFG" bash "$ROOT/gemini-login" "$@" 2>&1; }
 
 out=$(login --status)
 if [[ "$out" == *"not logged in"* ]]; then pass "--status: not logged in"; else fail "--status: got '$out'"; fi
@@ -675,6 +675,34 @@ if [[ "$out" == *"Vertex AI"*"my-proj"*"europe-west4"* ]]; then pass "--status w
 mkdir -p "$TMP/agy-empty-auth/auth"
 out=$(env -u TMUX -u GEMINI_API_KEY -u GOOGLE_API_KEY -u GOOGLE_GENAI_USE_VERTEXAI AGENT_CLI=agy AGY_CONFIG_DIR="$TMP/agy-empty-auth" PATH="$TMP/bin:$PATH" bash "$ROOT/gemini-login" --status 2>&1)
 if [[ "$out" == *"complete Google sign-in"* ]]; then pass "agy --status ignores empty auth directory"; else fail "agy --status empty dir: got '$out'"; fi
+
+# xdg-open capture + wrapped tmux OAuth URL unwrapping (--url / --pending-url)
+echo "xdg-open and login URL unwrapping"
+URL_FIX="$TMP/login-url.txt"
+XDG_OPEN_NO_LOG=1 LOGIN_URL_FILE="$URL_FIX" bash "$ROOT/xdg-open" "https://accounts.google.com/o/oauth2/auth?foo=1&bar=2"
+out=$(LOGIN_URL_FILE="$URL_FIX" bash "$ROOT/gemini-login" --url)
+if [ "$out" = "https://accounts.google.com/o/oauth2/auth?foo=1&bar=2" ]; then pass "xdg-open captures clean URL for --url"; else fail "xdg-open capture: got '$out'"; fi
+
+cat > "$TMP/pane-login.txt" <<'EOF'
+ Your browser should open automatically. If not:
+
+ https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=123
+  abc&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&scope=https%3A%2F%2Fwww.googleapis.com%2Fau
+  th%2Fcloud-platform&state=xyz
+
+ If you aren't automatically redirected, paste the authorization code below:
+ authorization code...
+EOF
+rm -f "$URL_FIX"
+expected_url="https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=123abc&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcloud-platform&state=xyz"
+out=$(LOGIN_URL_FILE="$URL_FIX" LOGIN_PANE_FIXTURE="$TMP/pane-login.txt" bash "$ROOT/gemini-login" --pending-url)
+if [ "$out" = "$expected_url" ]; then pass "--pending-url unwraps multi-line TUI URL cleanly"; else fail "--pending-url unwrap: got '$out'"; fi
+
+# Once logged in (no auth prompt in pane), --pending-url stays silent and clears stale URL file.
+printf 'Welcome to Antigravity CLI\n> \n' > "$TMP/pane-ready.txt"
+printf 'https://accounts.google.com/o/oauth2/auth?stale=1\n' > "$URL_FIX"
+out=$(LOGIN_URL_FILE="$URL_FIX" LOGIN_PANE_FIXTURE="$TMP/pane-ready.txt" bash "$ROOT/gemini-login" --pending-url)
+if [ -z "$out" ] && [ ! -f "$URL_FIX" ]; then pass "--pending-url silent after login and clears stale file"; else fail "--pending-url ready pane: out='$out'"; fi
 
 # ── Settings merge ───────────────────────────────────────────────────────────
 echo "settings merge"

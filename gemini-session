@@ -10,7 +10,7 @@
 # not help, the loop gives up after a few attempts rather than scrolling forever.
 # All arguments are passed through to the selected CLI.
 
-CLI="${AGENT_CLI:-gemini}"
+CLI="${AGENT_CLI:-agy}"
 case "$CLI" in
   gemini) RESUME_FLAG="--resume" ;;
   agy)    RESUME_FLAG="--continue" ;;

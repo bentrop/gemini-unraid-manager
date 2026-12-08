@@ -23,7 +23,7 @@ If you use the **Docker Compose Manager** / **Compose Manager Plus** plugin on U
 3. Click the gear icon next to the stack → **Edit Stack** → **Compose File**.
 4. Paste the contents of [`compose.yaml`](../compose.yaml) into the editor.
 5. Check the settings before saving:
-   - **`AGENT_CLI`**: `gemini` (`@google/gemini-cli`, default) or `agy` (Antigravity CLI).
+   - **`AGENT_CLI`**: `agy` (Antigravity CLI, default — works with **Google AI Pro/Ultra** consumer subscriptions) or `gemini` (`@google/gemini-cli` — for `GEMINI_API_KEY`, Vertex AI, or Enterprise Code Assist).
    - **Volume paths**: change `/mnt/user/appdata/gemini-unraid-manager/...` if your appdata share lives on a specific pool (e.g. `/mnt/cache/appdata/...`). Touching a non-existent path under `/mnt/user` causes Unraid to create a new share.
    - **`TZ` / `GEMINI_LANG`**: set your timezone (e.g. `Europe/Berlin`) and optional response language.
    - **Auth**: leave API key / Vertex AI variables commented out to sign in with your Google account via OAuth, or uncomment `GEMINI_API_KEY` / Vertex AI variables as needed.
@@ -40,7 +40,7 @@ Settings worth a look; leave everything else at its default:
 
 | Field | What to do |
 |---|---|
-| **Agent CLI** | Choose `gemini` (`@google/gemini-cli`, default) or `agy` (Antigravity CLI). Both are installed in the image and share `GEMINI.md` and `gemini-guard`. |
+| **Agent CLI** | Choose `agy` (Antigravity CLI, default for Google AI Pro/Ultra) or `gemini` (`@google/gemini-cli` for API key / Vertex AI / Enterprise). Both share `GEMINI.md` and `gemini-guard`. |
 | **Data** and **Workspace** | Default is `/mnt/user/appdata/gemini-unraid-manager/...`. If your appdata share lives somewhere else (for example `/mnt/cache/appdata`), change both paths now. |
 | **Timezone** | Your timezone, e.g. `Europe/Berlin`. |
 | **Language** | Leave empty for English, or `de`, `fr`, ... for answers in that language. |
@@ -55,9 +55,9 @@ Wait until the Docker tab shows `gemini-unraid-manager` as started, then click t
 
 ```text
 GEMINI.md generated at /workspace/GEMINI.md
-Gemini Unraid Manager is running (CLI: gemini).
+Gemini Unraid Manager is running (CLI: agy).
   Attach: docker exec -it gemini-unraid-manager tmux attach -t main
-  Login: not logged in yet — attach and complete the Google sign-in once (or set GEMINI_API_KEY)
+  Login: Antigravity CLI (agy) — open Console to complete Google sign-in once (or set GEMINI_API_KEY).
 ```
 
 ## 4. Open the session
@@ -86,18 +86,19 @@ The active CLI (`gemini` or `agy`) runs inside a `tmux` session in the container
 
 ## 5. Log in
 
-If you did not set `GEMINI_API_KEY` or Vertex AI variables, the CLI walks you through signing in on first start:
+If you did not set `GEMINI_API_KEY` or Vertex AI variables, the container makes first-time Google Sign-In effortless:
 
-1. Choose **Login with Google** (or follow the Google Sign-In prompt in `agy`).
-2. Because `NO_BROWSER=true` is set in the container, the CLI prints a login URL instead of launching a browser.
-3. Open the URL in any browser (hold **Shift** while dragging in the Unraid web console to select text), sign in, and paste the authorization code back into the terminal.
+1. Open the container **Console** (Docker tab → container icon → **Console**).
+2. While `agy` is waiting on the sign-in screen, the plain terminal displays a **clean, single-line, clickable URL** *before* `tmux` takes over (the same single-line URL is also printed in **Docker → Logs**, and can be printed anytime from a detached shell with `gemini-login --url`).
+3. Click or copy that URL, sign in with your Google account in your browser, and copy the authorization code.
+4. Back in the Console, press **Enter** to attach straight to `agy`'s `authorization code...` prompt, paste the code (`Ctrl+Shift+V` or right-click → **Paste**), and press **Enter**.
 
 Credentials are stored in the persisted **Data** folder (`/root/.gemini/`) and survive container restarts and image updates.
 
 To check auth status or re-authenticate later:
-- Detach with `Ctrl-b` `d` and run `gemini-login --status`.
-- For **`gemini`**: run `gemini-login` from the detached shell to clear cached OAuth credentials and restart the session.
+- Detach with `Ctrl-b` `d` and run `gemini-login --status` (or `gemini-login --url` to print an active login URL on one line).
 - For **`agy`**: run `/logout` or `/login` inside `agy` (or detach and run `gemini-login` to restart the session).
+- For **`gemini`**: set `GEMINI_API_KEY` / Vertex AI variables, or run `gemini-login` to clear cached OAuth credentials and restart the session.
 
 ## 6. First questions
 
