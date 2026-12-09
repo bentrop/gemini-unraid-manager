@@ -170,7 +170,7 @@ for req in "GET /_ping" "GET /v1.41/_ping" "GET /v1.41/containers/json"; do
 done
 # 1.24 passes the filter; a newer daemon may then refuse it as too old (400).
 code=$(api_code GET /v1.24/_ping)
-case "$code" in 200|400) pass "GET /v1.24/_ping passes the filter ($code)" ;; *) fail "GET /v1.24/_ping: $code"; fi
+case "$code" in 200|400) pass "GET /v1.24/_ping passes the filter ($code)" ;; *) fail "GET /v1.24/_ping: $code" ;; esac
 for req in "GET /v1.12/_ping" "GET /v1.23/containers/json" "POST /v1.23/containers/$TARGET/start" "GET /v1.9/version"; do
   code=$(api_code "${req% *}" "${req#* }")
   case "$code" in 403|405) pass "$req refused" ;; *) fail "$req: $code" ;; esac
