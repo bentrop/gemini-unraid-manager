@@ -1,0 +1,132 @@
+# Using It
+
+Sessions, Remote Control, sign-in, helper commands, configuration, and local builds. For installation, see [getting-started.md](getting-started.md); for security architecture and guard self-tests, see [security.md](security.md). Back to the [README](../README.md).
+
+## Connecting to the Session
+
+All access methods steer the same persistent `tmux` session inside the container:
+
+1. **Browser or phone (Remote Control, default with `AGENT_CLI=agy`):**
+   - Enabled automatically on boot (`REMOTE_CONTROL=true`).
+   - Open **[https://antigravity.google.com](https://antigravity.google.com)** signed into the same Google account and pick `gemini-unraid-manager` from the instance switcher.
+   - On iOS/Android, add `antigravity.google.com` to your home screen as a **PWA** for push notifications whenever an action awaits approval.
+   - Note: `antigravity.google.com` is Google's remote client for `agy` sessions (the consumer Gemini app does not connect to CLI sessions). Set `REMOTE_CONTROL=false` to disable.
+2. **Unraid web UI:** Docker tab → click `gemini-unraid-manager` → **Console**. Attaches to `tmux` automatically.
+3. **SSH from your computer:**
+   ```bash
+   ssh -t root@<unraid-ip> docker exec -it gemini-unraid-manager bash
+   ```
+4. **A one-word Unraid host command (`gemini-unraid`):** see below.
+
+### Unraid host command (`gemini-unraid`)
+
+Typing `gemini-unraid` in any Unraid terminal attaches straight to the session. The container does not write to your host; run this once as root on Unraid to persist the shortcut in `/boot/config/go`:
+
+```bash
+cat >> /boot/config/go <<'EOF'
+# gemini-unraid: attach to the Gemini Unraid Manager session
+printf '#!/bin/bash\nexec docker exec -it gemini-unraid-manager bash\n' > /usr/local/bin/gemini-unraid
+chmod +x /usr/local/bin/gemini-unraid
+EOF
+printf '#!/bin/bash\nexec docker exec -it gemini-unraid-manager bash\n' > /usr/local/bin/gemini-unraid
+chmod +x /usr/local/bin/gemini-unraid
+```
+
+### `tmux` cheatsheet
+
+- **Detach without stopping the agent:** press `Ctrl-b`, release, then `d` (or close the Console tab). From the detached shell, `tmux attach -t main` re-attaches; `exit` closes the shell.
+- **Copy text in the Unraid Console:** hold **Shift** while dragging (plain dragging is captured by `tmux` mouse mode).
+- **Scroll history:** mouse wheel, or `Ctrl-b` then `[` (`q` exits scrollback).
+
+## Sign-In & Re-Authentication
+
+- **First-time Google Sign-In (`AGENT_CLI=agy`):** Open **Console**. Before `tmux` attaches, the plain terminal prints a clean, unwrapped, clickable single-line OAuth URL (also printed in **Docker → Logs**). Open it in any browser, sign in, copy the authorization code, press **Enter** in Console to attach to `agy`, paste the code, and press **Enter**.
+- **API key / Vertex AI:** Set `GEMINI_API_KEY` (or Vertex AI env vars) to skip interactive OAuth.
+- **Re-authenticating later:**
+  - Inside `agy`: run `/logout` or `/login`.
+  - From a detached shell (`Ctrl-b` `d`): run `gemini-login --status` to check auth state, `gemini-login --url` to print any active login URL on one line, or `gemini-login` to restart the session (and clear cached `gemini-cli` OAuth tokens).
+
+## Built-in Commands (Detached Shell)
+
+Press `Ctrl-b` then `d` to land in a container shell while the agent keeps running:
+
+| Command | What it does |
+|---|---|
+| `tmux attach -t main` | Re-attach to the running agent session |
+| `host-status` | Read-only overview of the Unraid host (SMART, ZFS, btrfs, array, VMs, plugins, network). Works behind the guardian and in full mode. Wakes spun-down disks |
+| `logs <container> [--tail 500 --since 1h]` | Read sanitized container logs (works behind the guardian without `docker inspect`) |
+| `docker-mode` | Print active Docker access mode (`proxy`, `full`, or `none`) |
+| `boot-mode` | Print `/host/boot` mount mode (`ro`, `rw`, or `none`) |
+| `host <command>` | Run a command on the Unraid host (full mode only; exits `69` behind the guardian) |
+| `gemini-login --status` / `--url` | Check auth status or print an active sign-in URL on one line |
+| `/usr/local/bin/generate-gemini-md.sh` | Re-scan and refresh `/workspace/GEMINI.md` without restarting |
+
+## Restart Loop & Session Recovery
+
+If `agy` or `gemini` exits (crash, `/exit`, update), `gemini-session` waits 5 seconds and restarts it (press `Ctrl-C` during the pause to drop to a shell). If it exits quickly (`< 30 s`) repeatedly:
+- After **2** fast exits: drops `--continue` / `--resume` in case the previous conversation is corrupt.
+- After **3** fast exits: drops `--remote-control` in case Remote Control fails to initialize.
+- After **5** fast exits: stops restarting so the error stays visible on screen.
+
+## Choosing a CLI (`AGENT_CLI`) & Config Files
+
+| | `AGENT_CLI=agy` (default) | `AGENT_CLI=gemini` |
+|---|---|---|
+| **CLI** | [Antigravity CLI](https://antigravity.google) (`agy`) | [Gemini CLI](https://github.com/google-gemini/gemini-cli) (`@google/gemini-cli`) |
+| **Best for** | **Google AI Pro / Ultra** consumer sign-in & API keys | `GEMINI_API_KEY`, **Vertex AI**, or **Enterprise Code Assist** |
+| **Remote Control** | Automatic (`REMOTE_CONTROL=true` → `antigravity.google.com`) | Not supported (use Console / SSH) |
+| **Config files** | `~/.gemini/antigravity-cli/settings.json` + `~/.gemini/config/hooks.json` | `~/.gemini/settings.json` + `~/.gemini/policies/` |
+| **Approval default** | `toolPermission: "request-review"` | `--approval-mode default`, `disableYoloMode: true` |
+| **Guard hook** | `PreToolUse` (`deny` / `force_ask`) | `BeforeTool` (`exit 2` / `ask`) |
+| **Session resume** | `--continue` | `--resume` |
+
+## Customizing `GEMINI.md`
+
+Everything under `## Custom` at the bottom of `/workspace/GEMINI.md` is preserved across restarts and live refreshes. Add server-specific conventions, maintenance windows, or preferred workflows there.
+
+## Environment Variables
+
+| Variable | Default | Description |
+|---|---|---|
+| `AGENT_CLI` | `agy` | Active CLI: `agy` (default) or `gemini` |
+| `REMOTE_CONTROL` | `true` | Auto-start Antigravity Remote Control (`--remote-control`, `https://antigravity.google.com`). Applies to `AGENT_CLI=agy` |
+| `TZ` | `UTC` | Timezone (e.g. `Europe/Berlin`, `America/New_York`) |
+| `GEMINI_LANG` | *(empty)* | Language for answers and permission explanations (e.g. `de`, `fr`, `es`). Empty = English |
+| `GEMINI_MODEL` | *(empty)* | Optional model override (e.g. `gemini-2.5-pro`). Empty = CLI default |
+| `CONTINUE` | `true` | Resume last session on start (`--continue` for `agy`, `--resume` for `gemini`) |
+| `TMUX_SESSION` | `main` | `tmux` session name |
+| `GEMINI_API_KEY` | *(empty)* | Optional. Google AI Studio API key instead of OAuth sign-in |
+| `GOOGLE_GENAI_USE_VERTEXAI` | *(empty)* | Optional. Set to `true` to use Google Cloud Vertex AI |
+| `GOOGLE_CLOUD_PROJECT` | *(empty)* | Optional. GCP project ID for Vertex AI |
+| `GOOGLE_CLOUD_LOCATION` | *(empty)* | Optional. GCP region for Vertex AI (e.g. `us-central1`, `europe-west4`, `global`) |
+| `GOOGLE_API_KEY` | *(empty)* | Optional. Vertex AI Express Mode / Google API key |
+| `HOST_HELPER_IMAGE` | `alpine:3.21` | Full mode only: helper container image behind `host`. Unused behind the guardian |
+
+Guardian container variables (`gemini-unraid-manager-guardian`):
+- `HOST_SCAN_MIN_INTERVAL` (default `60`): seconds to reuse a recent host scan.
+- `GUARDIAN_LOGLEVEL` (default `INFO`): `INFO` logs refused Docker API calls; `DEBUG` logs allowed calls too.
+
+## A Note on `appdata`
+
+`/root` holds login tokens, settings, and conversation history (many small writes). `/mnt/user/appdata` works, but a cache-only (exclusive) appdata share avoids FUSE overhead and is recommended on Unraid.
+
+## Building and Testing Locally
+
+The runtime image is `node:22-bookworm-slim` plus Antigravity CLI (`agy`), `@google/gemini-cli`, the Docker CLI, `wollomatic/socket-proxy` (pinned by digest), `socat`, `tmux`, `git`, `ssh`, `ripgrep`, and `jq`. Node.js is kept in the image for `@google/gemini-cli` and `npx`-based MCP servers. Both CLIs default to `latest` at build time; pin either with `--build-arg GEMINI_CLI_VERSION=<ver>` and/or `--build-arg AGY_VERSION=<ver>`.
+
+```bash
+# On the Unraid terminal (respects Settings -> Docker appdata path):
+APPDATA=$(sed -n 's/^DOCKER_APP_CONFIG_PATH="\(.*\)"$/\1/p' /boot/config/docker.cfg)
+APPDATA=${APPDATA%/}; APPDATA=${APPDATA:-/mnt/user/appdata}
+cd "$APPDATA" && git clone https://github.com/bentrop/gemini-unraid-manager.git gemini-unraid-manager-src
+docker build -t gemini-unraid-manager:local gemini-unraid-manager-src
+
+# Unit tests (no Docker or Unraid required; needs socat, jq, tmux, python3, perl):
+bash tests/run.sh
+
+# Full guardian acceptance test against a real Docker daemon:
+bash tests/proxy-acceptance.sh gemini-unraid-manager:local
+
+# Lint all shell scripts:
+shellcheck -x -s bash entrypoint.sh generate-gemini-md.sh host boot-mode docker-mode logs gemini-guard gemini-session gemini-settings-merge gemini-login xdg-open host-status guardian guardian-scan healthcheck docker-env docker-wrapper bashrc host-scan.sh tests/run.sh tests/proxy-acceptance.sh
+```
