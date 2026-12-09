@@ -21,6 +21,7 @@ These rules override everything else. Follow them exactly.
 - Use read-only commands first when troubleshooting (`logs <container>`, `host-status`, `cat`; with the raw Docker socket also `docker inspect`, `host zpool status`, `host btrfs fi show`)
 - Check if a path is read-only before attempting to write
 - For multi-step or risky changes (storage migrations, share/network changes, new Docker stacks, or `/boot/config` edits), outline a clear step-by-step plan and wait for confirmation before acting (in `agy`, users can also invoke `/plan`)
+- If shell commands fail to execute at all (e.g. `operation not permitted`, sandbox errors, or broken tool execution), tell the user clearly and stop — do not silently fall back to stale local files or proceed with changes
 
 ### Never do:
 - Display credentials, API keys, or encryption keys found in config files
@@ -123,15 +124,19 @@ judgment protect the system.**
 Your workspace and working directory is `/workspace`. This instruction file
 lives at `/workspace/GEMINI.md` (and is linked at `~/.gemini/config/GEMINI.md`
 so Antigravity Remote Control browser sessions load it even when no workspace
-folder is open in the UI). Any user notes, scripts, or project files placed in
-the container's workspace live under `/workspace` — if a Remote Control session
+folder is open in the UI). The full auto-generated host inventory (containers,
+storage pools/datasets, VMs, plugins, user scripts, network interfaces) lives
+in `/workspace/ENVIRONMENT.md` — read it when you need details beyond the
+summary below. Any user notes, scripts, or project files placed in the
+container's workspace live under `/workspace` — if a Remote Control session
 reports no active workspace folder, still treat `/workspace` as your working
 directory and reference files there explicitly as `/workspace/...`.
 
 This container does NOT have direct access to the host filesystem beyond what
 is bind-mounted. The available paths are listed in the "Detected Environment"
-section below. That section is a snapshot taken at container start; use live
-commands (`docker ps`, `host-status`) for the current state.
+section below (with full details in `/workspace/ENVIRONMENT.md`). Both are
+snapshots taken at container start; use live commands (`docker ps`,
+`host-status`) for the current state.
 
 ### Shares you cannot see
 

@@ -13,6 +13,7 @@ All access methods steer the same persistent `tmux` session inside the container
    - Because browser daemon sessions start without an active workspace folder, `generate-gemini-md.sh` symlinks `/root/.gemini/config/GEMINI.md` → `/workspace/GEMINI.md` so every Remote Control session loads the full Unraid safety rules, detected environment, and `## Custom` section automatically (deduplicated with `/workspace/GEMINI.md` in `tmux`, and ignored by `gemini-cli`).
    - On iOS/Android, add `antigravity.google.com` to your home screen as a **PWA** for push notifications whenever an action awaits approval.
    - Set `REMOTE_CONTROL=false` or `REMOTE_CONTROL_NAME=off` to disable. Set `REMOTE_CONTROL_MODE=interactive` (or `attach`) only if you prefer live mirroring into the `tmux` Console pane (`agy --remote-control`, which generates a fresh two-word suffix per restart).
+   - **Debugging note:** Never run `agy remote-control serve --help` — `serve` ignores `--help` and launches a second blocking daemon process. Use `agy remote-control --help`, `start --help`, or `status` instead.
    - Note: `antigravity.google.com` is Google's remote client for `agy` sessions (the consumer Gemini app does not connect to CLI sessions).
 2. **Unraid web UI:** Docker tab → click `gemini-unraid-manager` → **Console**. Attaches to `tmux` automatically.
 3. **SSH from your computer:**
@@ -87,7 +88,7 @@ If `agy` or `gemini` exits (crash, `/exit`, update), `gemini-session` waits 5 se
 
 Everything under `## Custom` at the bottom of `/workspace/GEMINI.md` is preserved across restarts and live refreshes, and is automatically visible to Remote Control daemon sessions through the `~/.gemini/config/GEMINI.md` symlink. Add server-specific conventions, maintenance windows, or preferred workflows there.
 
-Antigravity truncates single rule files above **24,000 bytes** on line boundaries (which would cut off `## Custom`). `generate-gemini-md.sh` logs a warning if `GEMINI.md` crosses that limit — keep long runbooks or notes in separate files under `/workspace` and reference them from `## Custom`.
+To keep plenty of room below Antigravity's **24,000-byte** per-file rule cap, the full detected inventory (containers, storage pools/datasets, VMs, plugins, user scripts, network interfaces) is written to `/workspace/ENVIRONMENT.md`, while `/workspace/GEMINI.md` keeps the safety rules, a compact environment summary, and `## Custom`. `generate-gemini-md.sh` prints the exact byte count and remaining `## Custom` headroom on every start — keep very long runbooks in separate files under `/workspace` and reference them from `## Custom`.
 
 ## Environment Variables
 
@@ -97,6 +98,8 @@ Antigravity truncates single rule files above **24,000 bytes** on line boundarie
 | `REMOTE_CONTROL` | `true` | Auto-start Antigravity Remote Control (`https://antigravity.google.com`). Applies to `AGENT_CLI=agy` |
 | `REMOTE_CONTROL_NAME` | container hostname | Persistent instance name shown in `https://antigravity.google.com` (daemon mode). `off` disables Remote Control |
 | `REMOTE_CONTROL_MODE` | `daemon` | `daemon` (persistent named instance via `agy remote-control start --name`) or `interactive` / `attach` (live `tmux` mirror via `agy --remote-control`, appends random words per restart) |
+| `AGY_ADD_SHIPPED_ALLOW` | `false` | Optional one-shot opt-in: set to `true` to union any newly shipped read-only `permissions.allow` rules into your existing `~/.gemini/antigravity-cli/settings.json` |
+| `GEMINI_GUARD_PROTECTED_FILES` | *(empty)* | Optional colon-separated list of extra file paths/globs (e.g. `/workspace/my-rules.md`) that trigger a `gemini-guard` confirmation prompt on edit |
 | `TZ` | `UTC` | Timezone (e.g. `Europe/Berlin`, `America/New_York`) |
 | `GEMINI_LANG` | *(empty)* | Language for answers and permission explanations (e.g. `de`, `fr`, `es`). Empty = English |
 | `GEMINI_MODEL` | *(empty)* | Optional model override (e.g. `gemini-2.5-pro`). Empty = CLI default |

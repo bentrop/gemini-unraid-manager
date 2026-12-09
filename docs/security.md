@@ -80,7 +80,7 @@ Antigravity CLI supports four `toolPermission` modes (official schema: `https://
 | **`strict`** | Prompts before **every** tool action — including `read_file` — and **ignores `permissions.allow` entirely**. | **No** — unusable in practice and trains users to approve prompts blindly |
 | **`always-proceed`** | Runs commands, web requests, and MCP tools without asking unless an `ask` or `deny` rule (or `gemini-guard` `force_ask`) matches. | **Not recommended** — removes interactive human review on an admin container |
 
-**Sparse persistence & upgrades:** `agy` normalizes `~/.gemini/antigravity-cli/settings.json` on startup and drops any key whose value matches its built-in default (for example, choosing `request-review` removes the `"toolPermission"` key). `gemini-settings-merge --agy-settings` therefore never re-injects `toolPermission`, `enableTerminalSandbox`, or `agentMode` when merging updates into an existing user file, preserves your `permissions.allow` list (logging any newly shipped read-only entries in startup logs), and unions `permissions.deny`.
+**Sparse persistence, Docker sandbox & upgrades:** `agy` normalizes `~/.gemini/antigravity-cli/settings.json` on startup and drops keys matching its built-in defaults (for example, `toolPermission: "request-review"`). Because `agy >= 1.5.7` defaults an absent `agentMode` to `"auto"` (which enables Linux user-namespace sandboxing and fails with `operation not permitted` under Docker's default seccomp profile), fresh installs ship `"agentMode": ""` (explicit default mode, unsandboxed) and existing installs receive a one-time stamp-5 migration setting `"agentMode": ""` when `agentMode` is absent. As a second layer, when `unshare -U true` fails at container boot (`/run/agy-no-userns`), `gemini-guard` injects `overwrite.BypassSandbox: true` on `agy` `run_command` calls so Remote Control browser sessions stay unsandboxed while still enforcing every `request-review` and `gemini-guard` prompt. `gemini-settings-merge --agy-settings` never overwrites user choices, unions `permissions.deny`, and leaves `permissions.allow` untouched unless `AGY_ADD_SHIPPED_ALLOW=true` is set.
 
 *(If you upgraded from `v0.1.0-beta.1`–`beta.3`, your existing `~/.gemini/antigravity-cli/settings.json` may still contain `"toolPermission": "strict"` from that earlier release. Run `/config` inside `agy` and switch **Tool Permission** to `request-review`, or remove the `"toolPermission": "strict"` line.)*
 
@@ -90,16 +90,20 @@ When using `AGENT_CLI=gemini`, the CLI starts with `--approval-mode default`, se
 
 ### 2. Guard hook (`gemini-guard`)
 
-`gemini-guard` is a dual-protocol hook registered for both `agy` (`PreToolUse` in `~/.gemini/config/hooks.json`) and `gemini` (`BeforeTool` in `~/.gemini/settings.json`). It inspects the *entire* command string and canonicalized (`realpath -m`) file-write target paths before execution, and fails closed on unparsable JSON:
+`gemini-guard` is a dual-protocol hook registered for both `agy` (`PreToolUse` in `~/.gemini/config/hooks.json`) and `gemini` (`BeforeTool` in `~/.gemini/settings.json`). It inspects the *entire* command string and both lexical and canonicalized (`realpath -m`) file-write target paths before execution, fails closed on unparsable JSON, and fails safe (`force_ask`/`ask`) if a matched tool call omits a recognizable path or command argument.
+
+*(In Antigravity CLI `1.5.27`, the only built-in file-mutating tools are `write_file` and `edit_file` — deletes and moves run through `run_command`. `agy/hooks.json` and `gemini-guard` also match legacy IDE names and future-proof names `delete_file`, `move_file`, `rename_file`, `apply_patch`, and `notebook_edit`.)*
 
 - **Block tier (`decision: "deny"` in `agy`, `exit 2` in `gemini`):**
   - Disk destruction: `mkfs`, `wipefs`, `shred`, writing to block devices (`dd`, `cp`, `tee`, `mv`, `install`, `>` redirection), `sgdisk --zap`, `zpool destroy`/`labelclear`.
   - Mount-root deletion: `rm` targeting `/`, `/mnt`, `/mnt/<x>`, `/mnt/<x>/appdata`, `/boot`, `/host/boot`, `/appdata`, or `/mnt/.../..` traversal.
-  - Guardrail self-tampering via file-write tools: edits targeting `~/.gemini/settings.json`, `~/.gemini/policies/*`, `~/.gemini/config/hooks.json`, `~/.gemini/antigravity-cli/settings.json`, workspace `.agents/hooks.json` (and `.agent/` / `_agents/` / `_agent/`), `/usr/local/bin/` helper/guard scripts, or `/etc/bash.bashrc`.
+  - Guardrail self-tampering via file-write tools: edits targeting `~/.gemini/settings.json`, `~/.gemini/policies/*`, `~/.gemini/config/hooks.json`, `~/.gemini/antigravity-cli/settings.json`, workspace `.agents/hooks.json` (and `.agent/` / `_agents/` / `_agent/`), `/usr/local/bin/` container scripts, `/usr/local/libexec/docker-cli`, `/usr/local/share/gemini-unraid-manager/`, or `/etc/bash.bashrc`.
 - **Ask tier (`decision: "force_ask"` in `agy`, `decision: "ask"` in `gemini`):**
   - Always prompts interactively with a plain-English `gemini-guard:` explanation — even if an allow rule or auto mode would otherwise approve:
     - Downloads piped to a shell (`curl ... | sh`), base64 decoded into a shell.
     - Shell commands modifying guardrail configuration files.
+    - Edits (file tools or shell writes) to the agent's own instruction or rule files (`GEMINI.md`, `AGENTS.md`, `ENVIRONMENT.md`, `~/.gemini/config/rules*`, `.agents/rules*`, `/workspace/*RULES*.md`, plus optional colon-separated globs in `GEMINI_GUARD_PROTECTED_FILES`).
+    - Matched tool calls whose target path or command cannot be extracted.
     - Inline code/package runners (`node -e/--eval/-p/--print`, `npx`, `npm install/exec/run`, `python -c`).
     - Network tools (`curl`, `wget`, `ssh`, `scp`, `rsync` remote, `smbclient`, …).
     - Containers started with host-level access (`--privileged`, `--pid=host`, `--net=host`, `/boot` or `/` or `docker.sock` binds, `--cap-add`).

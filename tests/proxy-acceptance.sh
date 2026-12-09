@@ -254,11 +254,14 @@ fi
 out=$(mgr 'host uptime; echo "status=$?"' 2>&1)
 case "$out" in *"status=69"*) pass "host refused with 69" ;; *) fail "host: $out" ;; esac
 if mgr 'touch /run/guardian/planted' >/dev/null 2>&1; then fail "manager can write to the guardian directory"; else pass "guardian directory read-only for the manager"; fi
-if out=$(mgr 'generate-gemini-md.sh >/dev/null && cat /workspace/GEMINI.md' 2>&1); then
-  if printf '%s' "$out" | grep -q 'through the socket proxy'; then pass "GEMINI.md: proxy section"; else fail "GEMINI.md: no proxy section"; fi
-  if printf '%s' "$out" | grep -q "$TARGET"; then pass "GEMINI.md: lists containers"; else fail "GEMINI.md: no containers"; fi
-  if printf '%s' "$out" | grep -q 'by the guardian'; then pass "GEMINI.md: host details from the guardian"; else fail "GEMINI.md: $(printf '%s' "$out" | grep -i 'host scan' | head -3)"; fi
-  if printf '%s' "$out" | grep -qF "| \`/run/guardian\`"; then fail "GEMINI.md lists the guardian mount as a path"; else pass "GEMINI.md: guardian mount not listed as a path"; fi
+if out=$(mgr 'generate-gemini-md.sh >/dev/null && cat /workspace/GEMINI.md && printf "\n===ENV===\n" && cat /workspace/ENVIRONMENT.md' 2>&1); then
+  gem_part="${out%%===ENV===*}"
+  env_part="${out#*===ENV===}"
+  if printf '%s' "$gem_part" | grep -q 'through the socket proxy'; then pass "GEMINI.md: proxy section"; else fail "GEMINI.md: no proxy section"; fi
+  if printf '%s' "$gem_part" | grep -q 'ENVIRONMENT.md'; then pass "GEMINI.md: points to ENVIRONMENT.md"; else fail "GEMINI.md: no pointer to ENVIRONMENT.md"; fi
+  if printf '%s' "$env_part" | grep -q "$TARGET"; then pass "ENVIRONMENT.md: lists containers"; else fail "ENVIRONMENT.md: no containers"; fi
+  if printf '%s' "$gem_part" | grep -q 'by the guardian'; then pass "GEMINI.md: host summary from the guardian"; else fail "GEMINI.md: $(printf '%s' "$gem_part" | grep -i 'host scan' | head -3)"; fi
+  if printf '%s' "$gem_part" | grep -qF "| \`/run/guardian\`"; then fail "GEMINI.md lists the guardian mount as a path"; else pass "GEMINI.md: guardian mount not listed as a path"; fi
 else
   fail "generate-gemini-md.sh in the manager: $out"
 fi

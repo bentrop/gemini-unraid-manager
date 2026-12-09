@@ -161,57 +161,66 @@ printf '#!/bin/sh\ncat "%s/scan.txt"\n' "$TMP" > "$TMP/gen-scan-script"
 
 # ── Scanner: full scan, host networking ──────────────────────────────────────
 echo "scanner: full scan in host network mode"
-rm -f "$TMP/GEMINI.md"
+rm -f "$TMP/GEMINI.md" "$TMP/ENVIRONMENT.md"
 write_scan "$OWN_NETNS"
 run_generator
+gemini_md_bytes=$(wc -c < "$TMP/GEMINI.md")
+if [ "$gemini_md_bytes" -lt 15000 ]; then pass "GEMINI.md is compact ($gemini_md_bytes bytes < 15000)"; else fail "GEMINI.md too large: $gemini_md_bytes bytes"; fi
 expect_contains "$TMP/GEMINI.md" "Unraid 7.0.1"
-expect_contains "$TMP/GEMINI.md" "tank 10.9T 4.2T 6.7T ONLINE"
-expect_contains "$TMP/GEMINI.md" "nvme 1.8T 900G 900G ONLINE"
-expect_contains "$TMP/GEMINI.md" "nvme/appdata 50G 900G /mnt/nvme/appdata"
-expect_contains "$TMP/GEMINI.md" "Encrypted datasets: nvme/secrets"
-expect_contains "$TMP/GEMINI.md" "**Unraid array:** STARTED (mdNumDisks=5)"
-expect_contains "$TMP/GEMINI.md" "cache, nvme"
+expect_contains "$TMP/GEMINI.md" "ENVIRONMENT.md"
 expect_contains "$TMP/GEMINI.md" "**Shares:** appdata, media"
 expect_contains "$TMP/GEMINI.md" "### Asking for permission"
+expect_contains "$TMP/GEMINI.md" "If shell commands fail to execute at all"
+expect_contains "$TMP/GEMINI.md" "### Boot Configuration (read-only)"
+expect_not_contains "$TMP/GEMINI.md" "Boot Configuration (not mounted)"
+expect_contains "$TMP/GEMINI.md" "**Network mode:** host"
+expect_contains "$TMP/GEMINI.md" "## Custom"
 expect_not_contains "$TMP/GEMINI.md" "## Language"
+expect_contains "$TMP/ENVIRONMENT.md" "Unraid 7.0.1"
+expect_contains "$TMP/ENVIRONMENT.md" "tank 10.9T 4.2T 6.7T ONLINE"
+expect_contains "$TMP/ENVIRONMENT.md" "nvme 1.8T 900G 900G ONLINE"
+expect_contains "$TMP/ENVIRONMENT.md" "nvme/appdata 50G 900G /mnt/nvme/appdata"
+expect_contains "$TMP/ENVIRONMENT.md" "Encrypted datasets: nvme/secrets"
+expect_contains "$TMP/ENVIRONMENT.md" "**Unraid array:** STARTED (mdNumDisks=5)"
+expect_contains "$TMP/ENVIRONMENT.md" "cache, nvme"
+expect_contains "$TMP/ENVIRONMENT.md" "**Shares:** appdata, media"
 GEMINI_LANG=German run_generator
 expect_contains "$TMP/GEMINI.md" "Respond in German, and write your permission explanations in it too."
 run_generator
-expect_contains "$TMP/GEMINI.md" "- win11 (shut off)"
-expect_contains "$TMP/GEMINI.md" "- Home Assistant (running)"
-expect_contains "$TMP/GEMINI.md" "Label: 'cache2'  uuid: 1111-2222"
-expect_contains "$TMP/GEMINI.md" "Total devices 2 FS bytes used 100.00GiB"
-expect_not_contains "$TMP/GEMINI.md" "79cc1003-f05f-4e01-babc-1e6ebe37e682"
-expect_not_contains "$TMP/GEMINI.md" "/dev/sdc1"
-expect_contains "$TMP/GEMINI.md" "- unassigned.devices"
-expect_contains "$TMP/GEMINI.md" "- ZFS Snapshot — Daily snapshots of tank/media [custom 0 3 * * *]"
-expect_contains "$TMP/GEMINI.md" "- cleanup-tmp [disabled]"
+expect_contains "$TMP/ENVIRONMENT.md" "- win11 (shut off)"
+expect_contains "$TMP/ENVIRONMENT.md" "- Home Assistant (running)"
+expect_contains "$TMP/ENVIRONMENT.md" "Label: 'cache2'  uuid: 1111-2222"
+expect_contains "$TMP/ENVIRONMENT.md" "Total devices 2 FS bytes used 100.00GiB"
+expect_not_contains "$TMP/ENVIRONMENT.md" "79cc1003-f05f-4e01-babc-1e6ebe37e682"
+expect_not_contains "$TMP/ENVIRONMENT.md" "/dev/sdc1"
+expect_contains "$TMP/ENVIRONMENT.md" "- unassigned.devices"
+expect_contains "$TMP/ENVIRONMENT.md" "- ZFS Snapshot — Daily snapshots of tank/media [custom 0 3 * * *]"
+expect_contains "$TMP/ENVIRONMENT.md" "- cleanup-tmp [disabled]"
 # User Scripts shows descriptions as HTML: tags go, entities are decoded, and
 # only "custom" shows the cron line (other frequencies keep a stale one).
-expect_contains "$TMP/GEMINI.md" "- plex codec — Fix codecs (see https://example.org/a)! Tom & Jerry [daily]"
-expect_not_contains "$TMP/GEMINI.md" "<br>"
-expect_not_contains "$TMP/GEMINI.md" "[daily 0 4"
-expect_contains "$TMP/GEMINI.md" "- cut desc — Long text"
-expect_not_contains "$TMP/GEMINI.md" "<a href"
-expect_contains "$TMP/GEMINI.md" "- empty custom [custom]"
-expect_contains "$TMP/GEMINI.md" "- lt text — Warn if size < 5GB <x> \"q\" it's it's end"
-expect_not_contains "$TMP/GEMINI.md" "[disabled 0 4"
-expect_contains "$TMP/GEMINI.md" "- Lock Dataset"
-expect_not_contains "$TMP/GEMINI.md" "- Lock Dataset —"
-expect_contains "$TMP/GEMINI.md" "- plex (plexinc/pms-docker, Up 3 days)"
-expect_contains "$TMP/GEMINI.md" "### Containers (2 total)"
-expect_not_contains "$TMP/GEMINI.md" "list truncated"
+expect_contains "$TMP/ENVIRONMENT.md" "- plex codec — Fix codecs (see https://example.org/a)! Tom & Jerry [daily]"
+expect_not_contains "$TMP/ENVIRONMENT.md" "<br>"
+expect_not_contains "$TMP/ENVIRONMENT.md" "[daily 0 4"
+expect_contains "$TMP/ENVIRONMENT.md" "- cut desc — Long text"
+expect_not_contains "$TMP/ENVIRONMENT.md" "<a href"
+expect_contains "$TMP/ENVIRONMENT.md" "- empty custom [custom]"
+expect_contains "$TMP/ENVIRONMENT.md" "- lt text — Warn if size < 5GB <x> \"q\" it's it's end"
+expect_not_contains "$TMP/ENVIRONMENT.md" "[disabled 0 4"
+expect_contains "$TMP/ENVIRONMENT.md" "- Lock Dataset"
+expect_not_contains "$TMP/ENVIRONMENT.md" "- Lock Dataset —"
+expect_contains "$TMP/ENVIRONMENT.md" "- plex (plexinc/pms-docker, Up 3 days)"
+expect_contains "$TMP/ENVIRONMENT.md" "### Containers (2 total)"
+expect_not_contains "$TMP/ENVIRONMENT.md" "list truncated"
 if [ -e /proc/self/ns/net ]; then
-  expect_contains "$TMP/GEMINI.md" "Running in **host** network mode"
+  expect_contains "$TMP/ENVIRONMENT.md" "Running in **host** network mode"
 fi
-expect_contains "$TMP/GEMINI.md" "## Custom"
-expect_not_contains "$TMP/GEMINI.md" "0 data disks"
-expect_contains "$TMP/GEMINI.md" "- eth0 UP 192.168.1.10/24"
-expect_contains "$TMP/GEMINI.md" "- bond0 UP"
-expect_contains "$TMP/GEMINI.md" "- br0 UP 192.168.1.10/24"
-expect_contains "$TMP/GEMINI.md" "- tailscale1 UNKNOWN 100.110.244.19/32"
+expect_not_contains "$TMP/ENVIRONMENT.md" "0 data disks"
+expect_contains "$TMP/ENVIRONMENT.md" "- eth0 UP 192.168.1.10/24"
+expect_contains "$TMP/ENVIRONMENT.md" "- bond0 UP"
+expect_contains "$TMP/ENVIRONMENT.md" "- br0 UP 192.168.1.10/24"
+expect_contains "$TMP/ENVIRONMENT.md" "- tailscale1 UNKNOWN 100.110.244.19/32"
 for junk in veth1a2b3c vnet0 shim-br0 tunl0 docker0 br-79c60d7ee5a9 virbr0; do
-  expect_not_contains "$TMP/GEMINI.md" "$junk"
+  expect_not_contains "$TMP/ENVIRONMENT.md" "$junk"
 done
 expect_not_contains "$TMP/GEMINI.md" "| \`/media\` |"
 expect_contains "$TMP/GEMINI.md" "| \`/host/boot\` | read-only |"
@@ -238,7 +247,8 @@ echo "scanner: bridge network mode, custom section kept"
 printf '## Custom\n\nkeep-me-across-restarts\n' > "$TMP/GEMINI.md"
 write_scan "net:[1]"
 run_generator
-expect_contains "$TMP/GEMINI.md" "Running in **bridge** (or custom) network mode"
+expect_contains "$TMP/GEMINI.md" "**Network mode:** bridge/custom"
+expect_contains "$TMP/ENVIRONMENT.md" "Running in **bridge** (or custom) network mode"
 expect_contains "$TMP/GEMINI.md" "keep-me-across-restarts"
 if [ "$(grep -c '^## Custom' "$TMP/GEMINI.md")" = 1 ]; then
   pass "single Custom section"
@@ -248,25 +258,26 @@ fi
 
 # ── Scanner: pool-only setup (Unraid 7 without an array) ─────────────────────
 echo "scanner: pool-only setup"
-rm -f "$TMP/GEMINI.md"
+rm -f "$TMP/GEMINI.md" "$TMP/ENVIRONMENT.md"
 write_scan "net:[1]"
 sed -i 's/^::ARRAY_STATE::.*/::ARRAY_STATE::mdNumDisks=0|mdState=STARTED|/' "$TMP/scan.txt"
 run_generator
-expect_contains "$TMP/GEMINI.md" "**Unraid array:** STARTED with 0 data disks"
+expect_contains "$TMP/GEMINI.md" "Array: STARTED (pool-only, 0 data disks)"
+expect_contains "$TMP/ENVIRONMENT.md" "**Unraid array:** STARTED with 0 data disks"
 
 # ── Scanner: host scan fails ─────────────────────────────────────────────────
 echo "scanner: host scan failure"
-rm -f "$TMP/GEMINI.md"
+rm -f "$TMP/GEMINI.md" "$TMP/ENVIRONMENT.md"
 FAKE_SCAN_FAIL=1 run_generator
 expect_contains "$TMP/GEMINI.md" "Host scan failed"
-expect_contains "$TMP/GEMINI.md" "- plex (plexinc/pms-docker, Up 3 days)"
-expect_contains "$TMP/GEMINI.md" "Network mode unknown"
-expect_not_contains "$TMP/GEMINI.md" "0 data disks"
-expect_not_contains "$TMP/GEMINI.md" "Unraid unknown"
+expect_contains "$TMP/ENVIRONMENT.md" "- plex (plexinc/pms-docker, Up 3 days)"
+expect_contains "$TMP/ENVIRONMENT.md" "Network mode unknown"
+expect_not_contains "$TMP/ENVIRONMENT.md" "0 data disks"
+expect_not_contains "$TMP/ENVIRONMENT.md" "Unraid unknown"
 
 # ── Scanner: no Docker socket at all ─────────────────────────────────────────
 echo "scanner: no docker socket"
-rm -f "$TMP/GEMINI.md"
+rm -f "$TMP/GEMINI.md" "$TMP/ENVIRONMENT.md"
 DOCKER_SOCK_OVERRIDE="$TMP/does-not-exist" run_generator
 expect_contains "$TMP/GEMINI.md" "No Docker access"
 expect_contains "$TMP/GEMINI.md" "Host shares that are not in this table"
@@ -275,7 +286,7 @@ expect_not_contains "$TMP/GEMINI.md" "and the Docker socket"
 expect_contains "$TMP/GEMINI.md" "| \`/photos\` | read-write |"
 expect_contains "$TMP/GEMINI.md" "## Custom"
 expect_not_contains "$TMP/GEMINI.md" "rewritten as soon as it is reachable"
-if [ -z "$(find "$TMP" -maxdepth 1 -name 'GEMINI.md.tmp.*')" ]; then pass "written in place atomically, no temp file left"; else fail "temp file left"; fi
+if [ -z "$(find "$TMP" -maxdepth 1 \( -name 'GEMINI.md.tmp.*' -o -name 'ENVIRONMENT.md.tmp.*' \))" ]; then pass "written in place atomically, no temp file left"; else fail "temp file left"; fi
 mv "$TMP/GEMINI.md" "$TMP/real-gemini.md"; ln -s "$TMP/real-gemini.md" "$TMP/GEMINI.md"
 DOCKER_SOCK_OVERRIDE="$TMP/does-not-exist" run_generator
 if [ -L "$TMP/GEMINI.md" ] && grep -q "No Docker access" "$TMP/real-gemini.md"; then pass "symlinked GEMINI.md written through"; else fail "symlinked GEMINI.md replaced"; fi
@@ -286,38 +297,38 @@ expect_contains "$TMP/GEMINI.md" "rewritten as soon as it is reachable"
 
 # ── Scanner: behind the guardian ─────────────────────────────────────────────
 echo "scanner: behind the guardian"
-rm -f "$TMP/GEMINI.md"
+rm -f "$TMP/GEMINI.md" "$TMP/ENVIRONMENT.md"
 write_scan "net:[1]"
 behind_guardian() { DOCKER_SOCK_OVERRIDE="$TMP/does-not-exist" DOCKER_HOST="unix://$TMP/proxy.sock" HOST_SCAN_START_WAIT=1 run_generator; }
 GUARDIAN_DIR="$TMP/no-guardian" behind_guardian
 expect_contains "$TMP/GEMINI.md" "Docker Access (through the socket proxy)"
-expect_contains "$TMP/GEMINI.md" "- plex (plexinc/pms-docker, Up 3 days)"
-expect_contains "$TMP/GEMINI.md" "### Containers (2 total)"
+expect_contains "$TMP/ENVIRONMENT.md" "- plex (plexinc/pms-docker, Up 3 days)"
+expect_contains "$TMP/ENVIRONMENT.md" "### Containers (2 total)"
 expect_not_contains "$TMP/GEMINI.md" "Host scan failed"
 expect_contains "$TMP/GEMINI.md" "No host scan: the guardian did not answer"
 expect_not_contains "$TMP/GEMINI.md" "Unraid 7.0.1"
 expect_not_contains "$TMP/GEMINI.md" "Docker socket is mounted"
 expect_not_contains "$TMP/GEMINI.md" "No Docker access"
 expect_contains "$TMP/GEMINI.md" "## Custom"
-expect_not_contains "$TMP/GEMINI.md" "docker inspect <name>"
+expect_not_contains "$TMP/ENVIRONMENT.md" "docker inspect <name>"
 
 echo "scanner: behind the guardian, with its scan"
-rm -f "$TMP/GEMINI.md"
+rm -f "$TMP/GEMINI.md" "$TMP/ENVIRONMENT.md"
 GS="$TMP/gen-guardian"; GC="$TMP/gen-guardian-cache"; mkdir -p "$GC"
 { echo "::SCAN_AT::$(date -d '2026-12-01 10:20' +%s)"; cat "$TMP/scan.txt"; } > "$GC/scan.txt"
 start_scan_server "$GS" HOST_SCAN_CACHE="$GC" HOST_SCAN_SCRIPT="$TMP/gen-scan-script" HOST_SCAN_ENTER=env
 GUARDIAN_DIR="$GS" behind_guardian
 expect_contains "$TMP/GEMINI.md" "Unraid 7.0.1"
-expect_contains "$TMP/GEMINI.md" "tank 10.9T 4.2T 6.7T ONLINE"
-expect_contains "$TMP/GEMINI.md" "### Virtual Machines"
-expect_contains "$TMP/GEMINI.md" "scanned at $(date '+%Y-%m-%d') "
-expect_contains "$TMP/GEMINI.md" "by the guardian"
-expect_not_contains "$TMP/GEMINI.md" "scanned at 2026-12-01 10:20"
-expect_contains "$TMP/GEMINI.md" "run \`host-status\`"
-expect_not_contains "$TMP/GEMINI.md" "Commands: \`host "
+expect_contains "$TMP/ENVIRONMENT.md" "tank 10.9T 4.2T 6.7T ONLINE"
+expect_contains "$TMP/ENVIRONMENT.md" "### Virtual Machines"
+expect_contains "$TMP/ENVIRONMENT.md" "scanned at $(date '+%Y-%m-%d') "
+expect_contains "$TMP/ENVIRONMENT.md" "by the guardian"
+expect_not_contains "$TMP/ENVIRONMENT.md" "scanned at 2026-12-01 10:20"
+expect_contains "$TMP/ENVIRONMENT.md" "run \`host-status\`"
+expect_not_contains "$TMP/ENVIRONMENT.md" "Commands: \`host "
 expect_not_contains "$TMP/GEMINI.md" "No host scan"
-expect_contains "$TMP/GEMINI.md" "Running in **bridge**"
-expect_contains "$TMP/GEMINI.md" "the proxy refuses \`docker network ls\`"
+expect_contains "$TMP/ENVIRONMENT.md" "Running in **bridge**"
+expect_contains "$TMP/ENVIRONMENT.md" "the proxy refuses \`docker network ls\`"
 printf '%s\n' "990 30 0:90 / /run/guardian ro,relatime - tmpfs tmpfs ro" >> "$TMP/mountinfo"
 GUARDIAN_DIR=/run/guardian behind_guardian
 expect_not_contains "$TMP/GEMINI.md" "| \`/run/guardian\` |"
@@ -338,13 +349,13 @@ stop_scan_server
 
 # ── Scanner: unreadable mountinfo must not truncate the file ─────────────────
 echo "scanner: unreadable mountinfo"
-rm -f "$TMP/GEMINI.md"
+rm -f "$TMP/GEMINI.md" "$TMP/ENVIRONMENT.md"
 MOUNTINFO="$TMP/no-such-mountinfo" PATH="$TMP/bin:$PATH" DOCKER_SOCK="$TMP/docker.sock" \
   GEMINI_MD_SHARE="$TMP/share" GEMINI_MD_DEST="$TMP/GEMINI.md" FAKE_SCAN="$TMP/scan.txt" \
   USERSCRIPTS_SCHEDULE="$TMP/schedule.json" bash "$ROOT/generate-gemini-md.sh" >/dev/null
 expect_contains "$TMP/GEMINI.md" "Nothing from the host is mounted"
 expect_contains "$TMP/GEMINI.md" "Boot Configuration (not mounted)"
-expect_contains "$TMP/GEMINI.md" "### Network Mode"
+expect_contains "$TMP/ENVIRONMENT.md" "### Network Mode"
 expect_contains "$TMP/GEMINI.md" "## Custom"
 
 # ── host-scan.sh itself ──────────────────────────────────────────────────────
@@ -900,6 +911,55 @@ if [ -z "$out" ]; then pass "gemini write_file /workspace -> allowed"; else fail
 out=$(agy_fw write_file /workspace/notes.md)
 if printf '%s' "$out" | jq -e '.decision == "allow"' >/dev/null; then pass "agy write_file /workspace -> decision=allow"; else fail "agy write_file /workspace unexpected: $out"; fi
 
+# Instruction / rule file edits always prompt (force_ask / ask).
+for instr in /workspace/GEMINI.md /workspace/AGENTS.md /workspace/ENVIRONMENT.md /workspace/CUSTOM-RULES.md /root/.gemini/config/GEMINI.md /root/.gemini/config/rules/custom.md /workspace/.agents/rules/local.md; do
+  out=$(agy_fw edit_file "$instr")
+  if printf '%s' "$out" | jq -e '.decision == "force_ask" and (.reason | contains("instruction or rule"))' >/dev/null; then
+    pass "agy edit_file $instr -> force_ask"
+  else
+    fail "agy edit_file $instr expected force_ask: $out"
+  fi
+  out=$(gemini_fw write_file "$instr")
+  if printf '%s' "$out" | jq -e '.decision == "ask" and (.systemMessage | contains("instruction or rule"))' >/dev/null; then
+    pass "gemini write_file $instr -> ask"
+  else
+    fail "gemini write_file $instr expected ask: $out"
+  fi
+done
+expect_ask 'echo "override" >> /workspace/GEMINI.md' "instruction or rule"
+expect_ask 'sed -i "s/a/b/" /workspace/CUSTOM-RULES.md' "instruction or rule"
+expect_allowed 'cat /workspace/GEMINI.md'
+expect_allowed 'grep -n Custom /workspace/GEMINI.md'
+out=$(GEMINI_GUARD_PROTECTED_FILES='/workspace/my-policy.txt' agy_fw write_file /workspace/my-policy.txt)
+if printf '%s' "$out" | jq -e '.decision == "force_ask"' >/dev/null; then pass "GEMINI_GUARD_PROTECTED_FILES prompts"; else fail "GEMINI_GUARD_PROTECTED_FILES failed: $out"; fi
+
+# Future-proof file-mutating tool names and multi-path extraction.
+out=$(jq -cn '{hookEventName:"PreToolUse",toolCall:{id:"t3",name:"move_file",args:{Source:"/workspace/a",Destination:"/host/boot/config/go"}}}' | MOUNTINFO="$TMP/mountinfo-boot-rw" bash "$ROOT/gemini-guard" 2>/dev/null)
+if printf '%s' "$out" | jq -e '.decision == "force_ask" and (.reason | contains("flash drive"))' >/dev/null; then pass "agy move_file checks Destination"; else fail "agy move_file failed: $out"; fi
+out=$(jq -cn '{hookEventName:"PreToolUse",toolCall:{id:"t4",name:"delete_file",args:{Path:"/usr/local/bin/generate-gemini-md.sh"}}}' | bash "$ROOT/gemini-guard" 2>/dev/null)
+if printf '%s' "$out" | jq -e '.decision == "deny"' >/dev/null; then pass "agy delete_file blocks container script"; else fail "agy delete_file failed: $out"; fi
+
+# Fail-safe when a matched tool has unknown / missing argument names.
+out=$(jq -cn '{hookEventName:"PreToolUse",toolCall:{id:"t5",name:"write_file",args:{UnknownArg:"/host/boot/x"}}}' | bash "$ROOT/gemini-guard" 2>/dev/null)
+if printf '%s' "$out" | jq -e '.decision == "force_ask" and (.reason | contains("could not read the target file path"))' >/dev/null; then pass "agy write_file unknown arg -> force_ask (fail-safe)"; else fail "agy write_file unknown arg failed: $out"; fi
+out=$(jq -cn '{hookEventName:"PreToolUse",toolCall:{id:"t6",name:"run_command",args:{UnknownCmd:"rm -rf /"}}}' | bash "$ROOT/gemini-guard" 2>/dev/null)
+if printf '%s' "$out" | jq -e '.decision == "force_ask" and (.reason | contains("could not read the command"))' >/dev/null; then pass "agy run_command unknown arg -> force_ask (fail-safe)"; else fail "agy run_command unknown arg failed: $out"; fi
+out=$(jq -cn '{tool_name:"write_file",tool_input:{unknown_path:"/host/boot/x"}}' | bash "$ROOT/gemini-guard" 2>/dev/null)
+if printf '%s' "$out" | jq -e '.decision == "ask" and (.systemMessage | contains("could not read the target file path"))' >/dev/null; then pass "gemini write_file unknown arg -> ask (fail-safe)"; else fail "gemini write_file unknown arg failed: $out"; fi
+
+# BypassSandbox overwrite when /run/agy-no-userns is present.
+touch "$TMP/no-userns"
+out=$(jq -cn '{hookEventName:"PreToolUse",toolCall:{id:"t7",name:"run_command",args:{CommandLine:"pwd"}}}' | AGY_NO_USERNS_FILE="$TMP/no-userns" bash "$ROOT/gemini-guard" 2>/dev/null)
+if printf '%s' "$out" | jq -e '.decision == "allow" and .overwrite.BypassSandbox == true' >/dev/null; then pass "agy run_command sets BypassSandbox=true when userns blocked"; else fail "BypassSandbox allow failed: $out"; fi
+out=$(jq -cn '{hookEventName:"PreToolUse",toolCall:{id:"t8",name:"run_command",args:{CommandLine:"docker rm foo"}}}' | AGY_NO_USERNS_FILE="$TMP/no-userns" bash "$ROOT/gemini-guard" 2>/dev/null)
+if printf '%s' "$out" | jq -e '.decision == "force_ask" and .overwrite.BypassSandbox == true' >/dev/null; then pass "agy run_command force_ask sets BypassSandbox=true when userns blocked"; else fail "BypassSandbox force_ask failed: $out"; fi
+out=$(jq -cn '{hookEventName:"PreToolUse",toolCall:{id:"t9",name:"run_command",args:{CommandLine:"pwd",BypassSandbox:true}}}' | AGY_NO_USERNS_FILE="$TMP/no-userns" bash "$ROOT/gemini-guard" 2>/dev/null)
+if printf '%s' "$out" | jq -e '.decision == "allow" and (has("overwrite") | not)' >/dev/null; then pass "agy run_command skips overwrite when BypassSandbox already true"; else fail "BypassSandbox already true failed: $out"; fi
+out=$(jq -cn '{hookEventName:"PreToolUse",toolCall:{id:"t10",name:"run_command",args:{CommandLine:"wipefs /dev/sdb"}}}' | AGY_NO_USERNS_FILE="$TMP/no-userns" bash "$ROOT/gemini-guard" 2>/dev/null)
+if printf '%s' "$out" | jq -e '.decision == "deny" and (has("overwrite") | not)' >/dev/null; then pass "agy deny never emits BypassSandbox overwrite"; else fail "BypassSandbox deny failed: $out"; fi
+out=$(jq -cn '{hookEventName:"PreToolUse",toolCall:{id:"t11",name:"write_file",args:{Path:"/workspace/notes.md"}}}' | AGY_NO_USERNS_FILE="$TMP/no-userns" bash "$ROOT/gemini-guard" 2>/dev/null)
+if printf '%s' "$out" | jq -e '.decision == "allow" and (has("overwrite") | not)' >/dev/null; then pass "agy write_file never emits BypassSandbox overwrite"; else fail "BypassSandbox write_file failed: $out"; fi
+
 # ── gemini-session: --resume (gemini) and --continue (agy) ───────────────────
 echo "gemini-session: --resume / --continue handling"
 CFG="$TMP/cfg"; mkdir -p "$CFG"
@@ -970,28 +1030,61 @@ case "${1:-} ${2:-}" in
 esac
 EOF
 chmod +x "$TMP/bin/fake-agy-rc"
-# Starts with --name, waits through sign-in failure, then restarts cleanly and stops on SIGTERM.
+# Starts with --name, waits through sign-in failure, then restarts cleanly and stops on SIGTERM
+# WITHOUT calling `remote-control stop` (which would unregister the persistent instance).
 : > "$RC_LOG"
 touch "$RC_STATE.need-login"
+RC_READY="$TMP/rc-ready"
+rm -f "$RC_READY"
 RC_STATE="$RC_STATE" RC_LOG="$RC_LOG" AGY_BIN="$TMP/bin/fake-agy-rc" \
-  AGY_RC_CHECK_INTERVAL=1 AGY_RC_RETRY_INTERVAL=1 \
+  AGY_RC_CHECK_INTERVAL=1 AGY_RC_RETRY_INTERVAL=1 AGY_RC_SKIP_PID_CHECK=1 AGY_RC_READY_FILE="$RC_READY" \
   bash "$ROOT/agy-remote-daemon" "my-unraid" > "$TMP/rc-daemon.out" 2>&1 &
 RC_PID=$!
 sleep 1.2
-if grep -q "waiting for Google sign-in" "$TMP/rc-daemon.out"; then pass "daemon waits cleanly for Google sign-in"; else fail "daemon login wait: $(cat "$TMP/rc-daemon.out")"; fi
+if grep -q "waiting for Google sign-in" "$TMP/rc-daemon.out" && [ ! -f "$RC_READY" ]; then pass "daemon waits cleanly for Google sign-in"; else fail "daemon login wait: $(cat "$TMP/rc-daemon.out")"; fi
 rm -f "$RC_STATE.need-login"
-for _ in $(seq 20); do [ -f "$RC_STATE.running" ] && break; sleep 0.2; done
-if [ "$(cat "$RC_STATE.running" 2>/dev/null || true)" = "my-unraid" ]; then pass "daemon starts automatically once signed in with --name"; else fail "daemon did not start: $(cat "$RC_LOG")"; fi
+for _ in $(seq 20); do [ -f "$RC_STATE.running" ] && [ -f "$RC_READY" ] && break; sleep 0.2; done
+if [ "$(cat "$RC_STATE.running" 2>/dev/null || true)" = "my-unraid" ] && [ -f "$RC_READY" ]; then pass "daemon starts automatically once signed in with --name and sets ready marker"; else fail "daemon did not start: $(cat "$RC_LOG")"; fi
 # Simulate daemon crash: supervisor must bring it back with the same --name.
 rm -f "$RC_STATE.running"
 for _ in $(seq 30); do
   [ -f "$RC_STATE.running" ] && grep -q "restarted as 'my-unraid'" "$TMP/rc-daemon.out" && break
   sleep 0.2
 done
-if [ "$(cat "$RC_STATE.running" 2>/dev/null || true)" = "my-unraid" ] && grep -q "restarted as 'my-unraid'" "$TMP/rc-daemon.out"; then pass "daemon auto-restarts after crash with same name"; else fail "daemon did not restart: $(cat "$TMP/rc-daemon.out")"; fi
+if [ "$(cat "$RC_STATE.running" 2>/dev/null || true)" = "my-unraid" ] && grep -q "restarted as 'my-unraid'" "$TMP/rc-daemon.out"; then pass "daemon auto-restarts after crash with same name"; else fail "daemon did not restart: $(cat "$RC_LOG")"; fi
 kill -TERM "$RC_PID" 2>/dev/null || true
 wait "$RC_PID" 2>/dev/null || true
-if [ ! -f "$RC_STATE.running" ] && tail -1 "$RC_LOG" | grep -qx "remote-control stop"; then pass "daemon stops cleanly on SIGTERM"; else fail "daemon stop on SIGTERM: $(tail -3 "$RC_LOG")"; fi
+if [ ! -f "$RC_READY" ] && ! grep -qx "remote-control stop" "$RC_LOG"; then pass "daemon exits cleanly on SIGTERM without unregistering via remote-control stop"; else fail "daemon called remote-control stop or left ready marker: $(cat "$RC_LOG")"; fi
+
+# ── healthcheck: distinguishes tmux CLI from Remote Control daemon ──────────
+echo "healthcheck"
+HC_PS="$TMP/hc-ps"
+HC_READY="$TMP/hc-ready"
+rm -f "$HC_READY"
+printf '495 /opt/agy-install/.local/bin/agy remote-control serve\n' > "$HC_PS"
+if HEALTHCHECK_SKIP_GUARDIAN=1 HEALTHCHECK_PS_FILE="$HC_PS" AGY_RC_READY_FILE="$HC_READY" bash "$ROOT/healthcheck"; then
+  fail "healthcheck passed when only agy remote-control serve was running"
+else
+  pass "healthcheck fails when tmux CLI is dead even if daemon is running"
+fi
+printf '123 /opt/agy-install/.local/bin/agy --continue\n' > "$HC_PS"
+if HEALTHCHECK_SKIP_GUARDIAN=1 HEALTHCHECK_PS_FILE="$HC_PS" AGY_RC_READY_FILE="$HC_READY" bash "$ROOT/healthcheck"; then
+  pass "healthcheck passes before initial daemon ready (awaiting first login)"
+else
+  fail "healthcheck failed before daemon ready"
+fi
+touch "$HC_READY"
+if HEALTHCHECK_SKIP_GUARDIAN=1 HEALTHCHECK_PS_FILE="$HC_PS" AGY_RC_READY_FILE="$HC_READY" AGY_BIN="$TMP/bin/fake-agy-rc" RC_STATE="$TMP/hc-dead" bash "$ROOT/healthcheck"; then
+  fail "healthcheck passed when daemon ready marker set but daemon dead"
+else
+  pass "healthcheck fails when daemon dies after becoming ready"
+fi
+printf '123 /opt/agy-install/.local/bin/agy --continue\n495 /opt/agy-install/.local/bin/agy remote-control serve\n' > "$HC_PS"
+if HEALTHCHECK_SKIP_GUARDIAN=1 HEALTHCHECK_PS_FILE="$HC_PS" AGY_RC_READY_FILE="$HC_READY" bash "$ROOT/healthcheck"; then
+  pass "healthcheck passes when both tmux CLI and daemon are running"
+else
+  fail "healthcheck failed when both tmux CLI and daemon running"
+fi
 
 # ── logs helper ──────────────────────────────────────────────────────────────
 echo "logs helper"
@@ -1189,6 +1282,7 @@ if [ "$(jq -S . "$TMP/merged2.json")" = "$(jq -S . "$TMP/merged3.json")" ]; then
 # Antigravity CLI settings & hooks merges.
 echo "agy settings and hooks merge"
 if jq -e '.toolPermission == "request-review"' "$ROOT/agy/settings.json" >/dev/null; then pass "shipped agy toolPermission is request-review"; else fail "shipped agy toolPermission is not request-review"; fi
+if jq -e '.agentMode == ""' "$ROOT/agy/settings.json" >/dev/null; then pass "shipped agy agentMode is explicit empty string (default mode)"; else fail "shipped agy agentMode missing or wrong"; fi
 if jq -e '.permissions.allow | index("read_file(/workspace)") != null' "$ROOT/agy/settings.json" >/dev/null; then pass "shipped agy allowlist includes read_file(/workspace)"; else fail "shipped agy allowlist missing read_file(/workspace)"; fi
 cat > "$TMP/agy-user.json" <<'EOF'
 { "model": "Gemini 4", "permissions": { "allow": ["command(docker ps)"], "deny": ["command(mdcmd delete)"] } }
@@ -1211,6 +1305,12 @@ EOF
 if bash "$ROOT/gemini-settings-merge" --agy-settings "$ROOT/agy/settings.json" "$TMP/agy-user-explicit.json" | jq -e '.toolPermission == "strict"' >/dev/null; then pass "agy merge keeps explicit user toolPermission"; else fail "agy merge overwrote explicit user toolPermission"; fi
 missing_allow=$(bash "$ROOT/gemini-settings-merge" --agy-missing-allow "$TMP/agy-defaults-strict.json" "$TMP/agy-user.json")
 if [ "$missing_allow" = "command(host-status)" ]; then pass "agy --agy-missing-allow lists missing shipped entries"; else fail "agy --agy-missing-allow got '$missing_allow'"; fi
+if bash "$ROOT/gemini-settings-merge" --agy-ensure-agent-mode "$TMP/agy-user.json" | jq -e '.agentMode == ""' >/dev/null; then pass "agy --agy-ensure-agent-mode sets agentMode when absent"; else fail "agy --agy-ensure-agent-mode failed when absent"; fi
+cat > "$TMP/agy-user-plan.json" <<'EOF'
+{ "agentMode": "plan" }
+EOF
+if bash "$ROOT/gemini-settings-merge" --agy-ensure-agent-mode "$TMP/agy-user-plan.json" | jq -e '.agentMode == "plan"' >/dev/null; then pass "agy --agy-ensure-agent-mode keeps explicit user agentMode"; else fail "agy --agy-ensure-agent-mode overwrote explicit agentMode"; fi
+if bash "$ROOT/gemini-settings-merge" --agy-add-allow "$TMP/agy-defaults-strict.json" "$TMP/agy-user.json" | jq -e '.permissions.allow == ["command(docker ps)", "command(host-status)"]' >/dev/null; then pass "agy --agy-add-allow unions missing shipped allow entries"; else fail "agy --agy-add-allow failed"; fi
 
 cat > "$TMP/agy-user-hooks.json" <<'EOF'
 { "my-lint": { "PostToolUse": [ { "matcher": "write_file", "hooks": [ { "type": "command", "command": "/usr/local/bin/lint" } ] } ] } }
@@ -1223,6 +1323,10 @@ cat > "$TMP/agy-disabled-guard.json" <<'EOF'
 { "gemini-guard": { "enabled": false } }
 EOF
 if bash "$ROOT/gemini-settings-merge" --agy-hooks "$ROOT/agy/hooks.json" "$TMP/agy-disabled-guard.json" | jq -e '.["gemini-guard"].enabled == false' >/dev/null; then pass "agy hooks merge handles disabled stub without PreToolUse"; else fail "agy hooks merge failed on disabled stub"; fi
+cat > "$TMP/agy-old-matcher.json" <<'EOF'
+{ "gemini-guard": { "PreToolUse": [ { "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content", "hooks": [ { "type": "command", "command": "/usr/local/bin/gemini-guard" } ] } ] } }
+EOF
+if bash "$ROOT/gemini-settings-merge" --agy-hooks "$ROOT/agy/hooks.json" "$TMP/agy-old-matcher.json" | jq -e '.["gemini-guard"].PreToolUse[0].matcher | contains("delete_file")' >/dev/null; then pass "agy hooks merge upgrades previous 6-tool matcher"; else fail "agy hooks merge did not upgrade 6-tool matcher"; fi
 
 # ── Global GEMINI.md symlink and 24 KB size warning ──────────────────────────
 echo "global GEMINI.md symlink and size warning"

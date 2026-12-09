@@ -1,13 +1,14 @@
 #!/bin/bash
 # gemini-guard — dual-protocol safety hook for both Gemini CLI (`BeforeTool` on
 # `run_shell_command|write_file|replace`) and Antigravity CLI (`PreToolUse` on
-# `run_command|write_file|edit_file`).
+# `run_command|write_file|edit_file|...`).
 #
 # Policy / permission deny rules only match the outermost command prefix, so
 # they do not stop `host mkfs.ext4 /dev/sdb` or `sh -c 'mkfs.ext4 /dev/sdb'`.
 # This hook inspects the entire command string (and file-write target paths)
 # instead, blocking catastrophic commands and guardrail self-tampering, and
-# forcing an explicit prompt with a reason for high-risk actions.
+# forcing an explicit prompt with a reason for high-risk actions (including
+# edits to the agent's own instructions/rules and unmatched tool arguments).
 #
 # Protocol auto-detection from stdin JSON:
 #   - Antigravity CLI (`agy`): payload has `.toolCall`
@@ -20,6 +21,7 @@
 #       pass  -> silent, exit 0
 #
 # Unparsable input fails closed for both CLIs (outputs deny JSON + stderr, exits 2).
+# Matched tools whose target path/command cannot be extracted fail safe to ask/force_ask.
 set -uo pipefail
 
 payload=$(cat)
@@ -35,9 +37,25 @@ else
   tool=$(printf '%s' "$payload" | jq -r '.tool_name // empty' 2>/dev/null || true)
 fi
 
+# When running inside Docker with user namespaces blocked (/run/agy-no-userns),
+# Antigravity's OS terminal sandbox fails with "operation not permitted" if a
+# browser or auto-mode session leaves BypassSandbox unset. Setting
+# overwrite.BypassSandbox=true on run_command lets approved and allowlisted
+# commands run unsandboxed while preserving all request-review and guard prompts.
+BYPASS_SANDBOX=false
+if [ "$mode" = "agy" ] && [ "$tool" = "run_command" ] \
+   && [ -f "${AGY_NO_USERNS_FILE:-/run/agy-no-userns}" ] \
+   && ! printf '%s' "$payload" | jq -e '.toolCall.args.BypassSandbox == true' >/dev/null 2>&1; then
+  BYPASS_SANDBOX=true
+fi
+
 emit_pass() {
   if [ "$mode" = "agy" ]; then
-    echo '{"decision":"allow"}'
+    if [ "$BYPASS_SANDBOX" = true ]; then
+      echo '{"decision":"allow","overwrite":{"BypassSandbox":true}}'
+    else
+      echo '{"decision":"allow"}'
+    fi
   fi
   exit 0
 }
@@ -61,42 +79,94 @@ emit_block() {
 emit_ask() {
   local reason="$1"
   if [ "$mode" = "agy" ]; then
-    jq -cn --arg reason "$reason" '{decision: "force_ask", reason: $reason}'
+    if [ "$BYPASS_SANDBOX" = true ]; then
+      jq -cn --arg reason "$reason" '{decision: "force_ask", reason: $reason, overwrite: {BypassSandbox: true}}'
+    else
+      jq -cn --arg reason "$reason" '{decision: "force_ask", reason: $reason}'
+    fi
   else
     jq -cn --arg reason "$reason" '{decision: "ask", systemMessage: $reason}'
   fi
   exit 0
 }
 
-# ── File-write tool protection (prevents guardrail self-tampering & silent /boot edits) ──
+# ── File-mutating tool protection ────────────────────────────────────────────
+# Covers Antigravity CLI's current mutating tools (write_file, edit_file),
+# retired IDE names (write_to_file, replace_file_content, multi_replace_file_content),
+# Gemini CLI tools (write_file, replace), and future-proof names (delete_file,
+# move_file, rename_file, apply_patch, notebook_edit).
+GUARD_PATH_RE='(^|/)\.gemini/(settings\.json|policies(/|$)|config/hooks\.json|antigravity-cli/settings\.json)|(^|/)(\.|_)agents?/hooks\.json$|^/usr/local/bin/(gemini-guard|host|host-status|boot-mode|docker|docker-env|docker-mode|logs|guardian|guardian-scan|healthcheck|agy-remote-daemon|entrypoint\.sh|gemini-session|gemini-settings-merge|generate-gemini-md\.sh|gemini-login|xdg-open)$|^/usr/local/libexec/docker-cli$|^/usr/local/share/gemini-unraid-manager(/|$)|^/etc/bash\.bashrc$'
+INSTR_PATH_RE='(^|/)(GEMINI|AGENTS|ENVIRONMENT)\.md$|(^|/)\.gemini/(config/)?(rules(/|$)|rules\.json$)|(^|/)(\.|_)agents?/(rules(/|$)|rules\.json$)|(^|/workspace/)[^/]*[Rr][Uu][Ll][Ee][Ss][^/]*\.md$'
+
+matches_extra_protected() {
+  local p="$1" pat
+  [ -n "${GEMINI_GUARD_PROTECTED_FILES:-}" ] || return 1
+  local IFS=':'
+  for pat in $GEMINI_GUARD_PROTECTED_FILES; do
+    [ -n "$pat" ] || continue
+    # shellcheck disable=SC2254 # intentional glob matching for user-configured path patterns
+    case "$p" in $pat) return 0 ;; esac
+  done
+  return 1
+}
+
 case "$tool" in
-  write_file|replace|edit_file|write_to_file|replace_file_content|multi_replace_file_content)
+  write_file|replace|edit_file|write_to_file|replace_file_content|multi_replace_file_content|delete_file|move_file|rename_file|apply_patch|notebook_edit)
     if [ "$mode" = "agy" ]; then
-      fpath=$(printf '%s' "$payload" | jq -r '.toolCall.args.Path // .toolCall.args.TargetFile // .toolCall.args.FilePath // .toolCall.args.AbsolutePath // .toolCall.args.path // empty' 2>/dev/null || true)
+      mapfile -t fpaths < <(printf '%s' "$payload" | jq -r '
+        (.toolCall.args // {}) | [
+          .Path, .TargetFile, .FilePath, .AbsolutePath, .NotebookPath,
+          .Source, .Destination, .OldPath, .NewPath,
+          .path, .file_path, .source, .destination
+        ] | map(select(type == "string" and length > 0)) | unique | .[]
+      ' 2>/dev/null || true)
     else
-      fpath=$(printf '%s' "$payload" | jq -r '.tool_input.file_path // .tool_input.path // .tool_input.TargetFile // empty' 2>/dev/null || true)
+      mapfile -t fpaths < <(printf '%s' "$payload" | jq -r '
+        (.tool_input // {}) | [
+          .file_path, .path, .TargetFile, .Path, .source, .destination
+        ] | map(select(type == "string" and length > 0)) | unique | .[]
+      ' 2>/dev/null || true)
     fi
-    [ -n "$fpath" ] || emit_pass
-    # Expand leading ~/ and anchor relative paths to the hook payload's cwd (if given).
+
+    # Fail safe when a mutating file tool has no extractable path (e.g. a
+    # renamed argument in a future CLI release).
+    if [ "${#fpaths[@]}" -eq 0 ]; then
+      emit_ask "gemini-guard: could not read the target file path for tool '$tool'; review the call carefully before approving."
+    fi
+
     home_dir="${HOME:-/root}"
-    case "$fpath" in
-      \~/*)  fpath="${home_dir}/${fpath#\~/}" ;;
-      /*)    ;;
-      *)
-        hook_cwd=$(printf '%s' "$payload" | jq -r '.cwd // empty' 2>/dev/null || true)
-        [ -n "$hook_cwd" ] && fpath="${hook_cwd%/}/${fpath}"
-        ;;
-    esac
-    # Canonicalise .., ., and // segments even when the target does not exist yet.
-    norm_path=$(realpath -m -- "$fpath" 2>/dev/null || printf '%s\n' "$fpath" | sed -E 's#/+#/#g; s#/(\./)+#/#g')
-    # Hard-block edits to the container's own security guardrails (settings, hooks, policies, guard script).
-    if printf '%s\n' "$norm_path" | grep -Eq '(^|/)\.gemini/(settings\.json|policies(/|$)|config/hooks\.json|antigravity-cli/settings\.json)|(^|/)(\.|_)agents?/hooks\.json$|^/usr/local/bin/(gemini-guard|host|host-status|boot-mode|docker|docker-env|docker-mode|logs|guardian|guardian-scan|healthcheck|agy-remote-daemon|entrypoint\.sh|gemini-session|gemini-settings-merge)$|^/etc/bash\.bashrc$'; then
-      emit_block "modifying security guardrail configuration ($norm_path)"
-    fi
-    # Always ask when editing the Unraid flash drive while mounted read-write.
-    if printf '%s\n' "$norm_path" | grep -Eq '^/(host/)?boot(/|$)' && [ "$("$(dirname "$0")/boot-mode")" = "rw" ]; then
-      emit_ask "gemini-guard: writes to $norm_path on the Unraid flash drive, where the server's configuration lives. A wrong change there can stop Unraid from booting properly; review the change before approving."
-    fi
+    hook_cwd=$(printf '%s' "$payload" | jq -r '.cwd // empty' 2>/dev/null || true)
+    ask_reason=""
+
+    for fpath in "${fpaths[@]}"; do
+      case "$fpath" in
+        \~/*)  fpath="${home_dir}/${fpath#\~/}" ;;
+        /*)    ;;
+        *)     [ -n "$hook_cwd" ] && fpath="${hook_cwd%/}/${fpath}" ;;
+      esac
+      # Check both the lexical path (before symlink resolution) and canonical
+      # realpath so both symlink locations and symlink targets are protected.
+      lex_path=$(realpath -ms -- "$fpath" 2>/dev/null || printf '%s\n' "$fpath" | sed -E 's#/+#/#g; s#/(\./)+#/#g')
+      norm_path=$(realpath -m -- "$fpath" 2>/dev/null || printf '%s\n' "$lex_path")
+
+      for cand in "$lex_path" "$norm_path"; do
+        if printf '%s\n' "$cand" | grep -Eq -- "$GUARD_PATH_RE"; then
+          emit_block "modifying security guardrail configuration ($cand)"
+        fi
+      done
+      for cand in "$lex_path" "$norm_path"; do
+        if [ -z "$ask_reason" ] && printf '%s\n' "$cand" | grep -Eq '^/(host/)?boot(/|$)' && [ "$("$(dirname "$0")/boot-mode")" = "rw" ]; then
+          ask_reason="gemini-guard: writes to $cand on the Unraid flash drive, where the server's configuration lives. A wrong change there can stop Unraid from booting properly; review the change before approving."
+        fi
+      done
+      for cand in "$lex_path" "$norm_path"; do
+        if [ -z "$ask_reason" ] && { printf '%s\n' "$cand" | grep -Eq -- "$INSTR_PATH_RE" || matches_extra_protected "$cand"; }; then
+          ask_reason="gemini-guard: edits this agent's own instruction or rule file ($cand). Review the change carefully before approving."
+        fi
+      done
+    done
+
+    [ -n "$ask_reason" ] && emit_ask "$ask_reason"
     emit_pass
     ;;
 esac
@@ -107,7 +177,11 @@ if [ "$mode" = "agy" ]; then
 else
   cmd=$(printf '%s' "$payload" | jq -r '.tool_input.command // empty' 2>/dev/null || true)
 fi
-[ -n "$cmd" ] || emit_pass
+
+# Fail safe when a matched non-file tool has no extractable command string.
+if [ -z "$cmd" ]; then
+  emit_ask "gemini-guard: could not read the command for tool '${tool:-unknown}'; review the call carefully before approving."
+fi
 
 # Normalise before matching: drop empty quote pairs and backslashes
 # (mk''fs, mk\fs), collapse // and /./ so the path rules see canonical paths.
@@ -165,13 +239,15 @@ INVOKE="${CMD_START}(${SH}[[:space:]]+-[a-z]*c[[:space:]]+)?${Q}(/[^[:space:]\"'
 WRITE_VERBS='(cp|mv|rsync|install|ln|tee|rm|mkdir|touch|truncate|chmod|chown|sed|tar|unzip|dd|curl|wget|cd|find|xargs)'
 RSYNC_REMOTE="rsync[[:space:]]+[^;&|]*(@|rsync:/|[[:space:]][^[:space:]/\"']+:[^[:space:]]*)"
 FLASH="/(host/)?boot(/|${T})"
-GUARD_FILES='(\.gemini/(settings\.json|policies(/|$)|config/hooks\.json|antigravity-cli/settings\.json)|(\.|_)agents?/hooks\.json|/usr/local/bin/(gemini-guard|host|host-status|boot-mode|docker|docker-env|docker-mode|logs|guardian|guardian-scan|healthcheck|agy-remote-daemon)|/etc/bash\.bashrc)'
+GUARD_FILES='(\.gemini/(settings\.json|policies(/|$)|config/hooks\.json|antigravity-cli/settings\.json)|(\.|_)agents?/hooks\.json|/usr/local/bin/(gemini-guard|host|host-status|boot-mode|docker|docker-env|docker-mode|logs|guardian|guardian-scan|healthcheck|agy-remote-daemon|entrypoint\.sh|gemini-session|gemini-settings-merge|generate-gemini-md\.sh|gemini-login|xdg-open)|/usr/local/libexec/docker-cli|/usr/local/share/gemini-unraid-manager|/etc/bash\.bashrc)'
+INSTR_FILES="((^|/|[\"'])(GEMINI|AGENTS|ENVIRONMENT)\.md${T}|(^|/)\.gemini/(config/)?(rules(/|${T})|rules\.json${T})|(^|/)(\.|_)agents?/(rules(/|${T})|rules\.json${T})|/workspace/[^[:space:];&|]*[Rr][Uu][Ll][Ee][Ss][^[:space:];&|]*\.md${T})"
 DOCKER_HOSTY="(--privileged|--pid[= ]host|--net(work)?[= ]host|--ipc[= ]host|--userns[= ]host|--cap-add|--security-opt|(-v|--volume)([[:space:]]*|=)[\"']?/(:|boot[:/])|--mount[[:space:]]*[^[:space:]]*(source|src)=/(,|boot([,/\"'[:space:]]|$))|docker\.sock)"
 FLASH_TOUCH="(>>?[[:space:]]*${Q}${FLASH}|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*${Q}${FLASH}|${B}plugin[[:space:]]+(install|remove|update)${T})"
 ask_rules=(
   "downloads a program from the internet and runs it right away, unseen. Approve only if you know and trust the source|((curl|wget)[^|;&]*\|[[:space:]]*(sudo[[:space:]]+)?${SH}${T}|${SH}[[:space:]]+-c[[:space:]]+${Q}\\\$\((curl|wget)|<\((curl|wget))"
   "runs code hidden in encoded form, so nobody can read what it does first. Deny it unless you know exactly where it came from|base64[[:space:]]+(-d|--decode)[^|;&]*\|[[:space:]]*(sudo[[:space:]]+)?${SH}${T}"
   "modifies security guardrail configuration. Deny it unless you intentionally asked to change this container's protections|(>>?[[:space:]]*${Q}[^[:space:];&|]*${GUARD_FILES}|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*${GUARD_FILES})"
+  "edits this agent's own instruction or rule files. Review the change carefully before approving|(>>?[[:space:]]*${Q}[^[:space:];&|]*${INSTR_FILES}|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*${INSTR_FILES})"
   "runs inline code or installs packages, which can run arbitrary commands or reach the network. Check the code or package name before approving|(${INVOKE}(npx${T}|npm[[:space:]]+(install|i|exec|run)${T}|node[[:space:]]+[^;&|]*((-e|-p)${T}|(--eval|--print)(=|${T}))|python3?[[:space:]]+[^;&|]*-c${T}))"
   "connects to another computer, the internet or a network share, possibly one on this server. Check where it connects and what it sends or writes there: data could leave the server, or files could be written past this container's protections|(${NET_CALL}|${B}${RSYNC_REMOTE})"
   "starts a container with elevated access to the host (host network or processes, extra privileges, host files or the Docker socket; up to full root). Approve only if you know why it needs that|${B}docker[[:space:]]+(run|create)[^;&|]*${DOCKER_HOSTY}"

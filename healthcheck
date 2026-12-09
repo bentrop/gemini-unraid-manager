@@ -1,14 +1,47 @@
 #!/bin/bash
 # healthcheck — the image's Docker HEALTHCHECK, for both roles of the image:
-# the guardian (/guardian is mounted) needs its own process and both
-# sockets; gemini-unraid-manager needs a running agy or gemini process.
+#   - guardian (/guardian is mounted): needs its own process and both sockets.
+#   - gemini-unraid-manager: needs a running interactive CLI process (agy or
+#     gemini in tmux, NOT just `agy remote-control serve`), and — once the
+#     Remote Control daemon has completed initial startup — a live daemon too.
+#
 # The role is not taken from the pid file: the guardian sees the host's
 # processes (--pid=host), the manager's CLI among them. The path is fixed,
 # not GUARDIAN_DIR, which in the manager names its view of the sockets.
 PIDFILE=/dev/shm/gemini-guardian.pid
 dir=/guardian
-if mountpoint -q "$dir"; then
+if [ "${HEALTHCHECK_SKIP_GUARDIAN:-0}" != "1" ] && mountpoint -q "$dir"; then
   kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null && [ -S "$dir/docker.sock" ] && [ -S "$dir/scan.sock" ]
-else
-  pgrep -f '(^|/)(gemini|agy)( |$)' >/dev/null
+  exit $?
 fi
+
+list_procs() {
+  if [ -n "${HEALTHCHECK_PS_FILE:-}" ] && [ -r "$HEALTHCHECK_PS_FILE" ]; then
+    cat "$HEALTHCHECK_PS_FILE"
+  else
+    pgrep -af '(^|/)(gemini|agy)( |$)' 2>/dev/null || true
+  fi
+}
+
+# 1. Interactive tmux CLI (agy or gemini), explicitly excluding the headless
+#    Remote Control daemon and its supervisor so a dead tmux session fails
+#    healthcheck even when the Remote Control daemon is still alive.
+procs=$(list_procs)
+if ! printf '%s\n' "$procs" | grep -E '(^|[/[:space:]])(gemini|agy)( |$)' | grep -vqE 'remote-control|agy-remote-daemon'; then
+  exit 1
+fi
+
+# 2. If Remote Control daemon mode is active and past initial sign-in, require
+#    the daemon itself to be alive too. (Before first sign-in, READY_FILE does
+#    not exist so a fresh container waiting for OAuth is not killed by autoheal.)
+READY_FILE="${AGY_RC_READY_FILE:-/run/agy-remote-daemon.ready}"
+if [ -f "$READY_FILE" ]; then
+  if printf '%s\n' "$procs" | grep -qE '(^|[/[:space:]])agy remote-control serve'; then
+    exit 0
+  fi
+  out=$("${AGY_BIN:-agy}" remote-control status 2>&1) || exit 1
+  ! printf '%s\n' "$out" | grep -qiE 'not running|stopped|inactive|not installed|not registered'
+  exit $?
+fi
+
+exit 0

@@ -8,7 +8,16 @@ REMOTE_CONTROL_NAME="${REMOTE_CONTROL_NAME:-$(hostname)}"
 REMOTE_CONTROL_MODE="${REMOTE_CONTROL_MODE:-daemon}"
 export AGENT_CLI="${AGENT_CLI:-agy}"
 export HOST_HELPER_IMAGE="${HOST_HELPER_IMAGE:-alpine:3.21}"
-rm -f /tmp/login-url.txt 2>/dev/null || true
+rm -f /tmp/login-url.txt /run/agy-remote-daemon.ready 2>/dev/null || true
+
+# Detect whether unprivileged Linux user namespaces are blocked (default Docker
+# seccomp profile). When blocked, gemini-guard sets BypassSandbox: true on agy
+# run_command calls so commands do not fail with "operation not permitted".
+if unshare -U true 2>/dev/null; then
+  rm -f /run/agy-no-userns
+else
+  touch /run/agy-no-userns
+fi
 
 case "$AGENT_CLI" in
   gemini|agy) ;;
@@ -69,7 +78,7 @@ rm -f /root/.gemini/policies/unraid-manager.toml
 AGY_SETTINGS_DEFAULT="$SHARE/agy/settings.json"
 AGY_SETTINGS=/root/.gemini/antigravity-cli/settings.json
 AGY_STAMP=/root/.gemini/antigravity-cli/.gemini-unraid-manager-settings-version
-AGY_SETTINGS_VERSION=4
+AGY_SETTINGS_VERSION=5
 agy_stamp=$(cat "$AGY_STAMP" 2>/dev/null || true)
 case "$agy_stamp" in ''|*[!0-9]*) agy_stamp=0 ;; esac
 if [ ! -f "$AGY_SETTINGS" ]; then
@@ -77,15 +86,45 @@ if [ ! -f "$AGY_SETTINGS" ]; then
   echo "$AGY_SETTINGS_VERSION" > "$AGY_STAMP"
 elif [ "$agy_stamp" -lt "$AGY_SETTINGS_VERSION" ]; then
   if gemini-settings-merge --agy-settings "$AGY_SETTINGS_DEFAULT" "$AGY_SETTINGS" > "$AGY_SETTINGS.merged" 2>/dev/null; then
+    agent_mode_migrated=false
+    # One-time migration (v5): agy >= 1.5.7 defaults absent agentMode to "auto"
+    # (which enables the Linux user-namespace terminal sandbox and fails inside
+    # default Docker seccomp). Set explicit "" (default mode) when absent.
+    if [ "$agy_stamp" -lt 5 ] && ! jq -e 'has("agentMode")' "$AGY_SETTINGS.merged" >/dev/null 2>&1; then
+      if gemini-settings-merge --agy-ensure-agent-mode "$AGY_SETTINGS.merged" > "$AGY_SETTINGS.merged2" 2>/dev/null; then
+        mv "$AGY_SETTINGS.merged2" "$AGY_SETTINGS.merged"
+        agent_mode_migrated=true
+      else
+        rm -f "$AGY_SETTINGS.merged2"
+      fi
+    fi
     cp "$AGY_SETTINGS" "$AGY_SETTINGS.bak"
     mv "$AGY_SETTINGS.merged" "$AGY_SETTINGS"
     echo "$AGY_SETTINGS_VERSION" > "$AGY_STAMP"
     echo "antigravity-cli/settings.json: merged in shipped defaults (deny list, schema) underneath your settings (backup: settings.json.bak)."
-    missing=$(gemini-settings-merge --agy-missing-allow "$AGY_SETTINGS_DEFAULT" "$AGY_SETTINGS" 2>/dev/null | tr '\n' ' ')
-    [ -z "$missing" ] || echo "antigravity-cli/settings.json: your allow list was left as is; shipped read-only entries it does not have: $missing"
+    if [ "$agent_mode_migrated" = true ]; then
+      echo "antigravity-cli/settings.json: migrated agentMode to \"\" (default mode) so commands run unsandboxed inside Docker."
+    fi
+    if [ "${AGY_ADD_SHIPPED_ALLOW:-false}" != "true" ]; then
+      missing=$(gemini-settings-merge --agy-missing-allow "$AGY_SETTINGS_DEFAULT" "$AGY_SETTINGS" 2>/dev/null | tr '\n' ' ')
+      [ -z "$missing" ] || echo "antigravity-cli/settings.json: your allow list was left as is (set AGY_ADD_SHIPPED_ALLOW=true to add shipped entries); missing: $missing"
+    fi
   else
     rm -f "$AGY_SETTINGS.merged"
     echo "Warning: antigravity-cli/settings.json is not valid JSON; shipped defaults were not merged in."
+  fi
+fi
+# Optional one-shot opt-in: union any missing shipped read-only allow rules.
+if [ "${AGY_ADD_SHIPPED_ALLOW:-false}" = "true" ] && [ -f "$AGY_SETTINGS" ]; then
+  missing=$(gemini-settings-merge --agy-missing-allow "$AGY_SETTINGS_DEFAULT" "$AGY_SETTINGS" 2>/dev/null | tr '\n' ' ')
+  if [ -n "$missing" ]; then
+    if gemini-settings-merge --agy-add-allow "$AGY_SETTINGS_DEFAULT" "$AGY_SETTINGS" > "$AGY_SETTINGS.merged" 2>/dev/null; then
+      cp "$AGY_SETTINGS" "$AGY_SETTINGS.bak"
+      mv "$AGY_SETTINGS.merged" "$AGY_SETTINGS"
+      echo "antigravity-cli/settings.json: added shipped read-only allow entries (AGY_ADD_SHIPPED_ALLOW=true): $missing"
+    else
+      rm -f "$AGY_SETTINGS.merged"
+    fi
   fi
 fi
 
@@ -249,14 +288,17 @@ gemini-login --status 2>/dev/null | sed 's/^/  /' || true
 
 # Keep the container alive without burning CPU. On stop, end the Remote Control
 # daemon and tmux server first so the agent shuts down cleanly.
+TAIL_PID=""
 shutdown() {
   if [ -n "$RC_DAEMON_PID" ]; then
     kill -TERM "$RC_DAEMON_PID" 2>/dev/null || true
     wait "$RC_DAEMON_PID" 2>/dev/null || true
   fi
   tmux kill-server 2>/dev/null || true
+  if [ -n "$TAIL_PID" ]; then kill -TERM "$TAIL_PID" 2>/dev/null || true; fi
   exit 0
 }
 trap shutdown TERM INT
 tail -f /dev/null &
-wait $!
+TAIL_PID=$!
+wait "$TAIL_PID"

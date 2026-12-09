@@ -1,5 +1,6 @@
 {
   "$schema": "https://antigravity.google/schemas/v1/settings.json",
+  "agentMode": "",
   "toolPermission": "request-review",
   "enableTerminalSandbox": false,
   "permissions": {

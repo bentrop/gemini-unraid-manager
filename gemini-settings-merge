@@ -13,6 +13,15 @@
 #       that agy strips under sparse persistence when set to built-in defaults,
 #       such as toolPermission, enableTerminalSandbox, and agentMode).
 #
+#   gemini-settings-merge --agy-ensure-agent-mode <user.json>
+#       One-time migration for Docker containers: sets "agentMode": "" (default
+#       mode, unsandboxed) ONLY when agentMode is absent from <user.json>.
+#       Preserves any explicit user choice (e.g. "accept-edits", "plan", "auto").
+#
+#   gemini-settings-merge --agy-add-allow <defaults.json> <user.json>
+#       Unions missing shipped permissions.allow entries into <user.json> while
+#       preserving all existing user entries.
+#
 #   gemini-settings-merge --agy-missing-allow <defaults.json> <user.json>
 #       Prints shipped permissions.allow entries not present in the user file
 #       (one per line), without modifying the user file.
@@ -24,14 +33,30 @@ set -euo pipefail
 
 if [ "${1:-}" = "--agy-settings" ] && [ $# -eq 3 ]; then
   # agy uses sparse persistence: when the user chooses a built-in default
-  # (e.g. toolPermission="request-review" or enableTerminalSandbox=false), agy
-  # removes that key when rewriting settings.json. Drop those keys from
-  # $defaults before merging so an upgrade never silently overrides the user's
-  # choice.
+  # (e.g. toolPermission="request-review", enableTerminalSandbox=false, or
+  # agentMode="auto"), agy removes that key when rewriting settings.json. Drop
+  # those keys from $defaults before merging so an upgrade never silently
+  # overrides the user's choice.
   jq -s '
     .[0] as $defaults | .[1] as $user |
     (($defaults | del(.toolPermission, .enableTerminalSandbox, .agentMode)) * $user)
     | .permissions.deny = ((($user.permissions.deny // []) + ($defaults.permissions.deny // [])) | unique)
+  ' "$2" "$3"
+  exit 0
+fi
+
+if [ "${1:-}" = "--agy-ensure-agent-mode" ] && [ $# -eq 2 ]; then
+  jq 'if has("agentMode") then . else . + {agentMode: ""} end' "$2"
+  exit 0
+fi
+
+if [ "${1:-}" = "--agy-add-allow" ] && [ $# -eq 3 ]; then
+  jq -s '
+    .[0] as $defaults | .[1] as $user |
+    ($user.permissions.allow // []) as $have |
+    ($defaults.permissions.allow // []) as $shipped |
+    ($shipped | map(select(. as $e | ($have | index($e)) == null))) as $extra |
+    $user | .permissions.allow = ($have + $extra)
   ' "$2" "$3"
   exit 0
 fi
@@ -52,10 +77,14 @@ if [ "${1:-}" = "--agy-hooks" ] && [ $# -eq 3 ]; then
 
     .[0] as $defaults | .[1] as $user |
     if ($user | has("gemini-guard")) then
-      # Keep user enable/disable override if set, and safely upgrade old run_command-only matcher.
+      # Keep user enable/disable override if set, and safely upgrade older shipped matchers.
       if ($user["gemini-guard"] | type) == "object" and (($user["gemini-guard"].PreToolUse? | type) == "array") then
         ($user | .["gemini-guard"].PreToolUse |= map(
-          if (.matcher == "run_command" or .matcher == "run_command|write_file|edit_file") and ([(.hooks? // [])[].command] | index("/usr/local/bin/gemini-guard") != null)
+          if (
+            .matcher == "run_command" or
+            .matcher == "run_command|write_file|edit_file" or
+            .matcher == "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content"
+          ) and ([(.hooks? // [])[].command] | index("/usr/local/bin/gemini-guard") != null)
           then .matcher = ($defaults["gemini-guard"].PreToolUse[0].matcher)
           else .
           end

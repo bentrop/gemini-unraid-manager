@@ -10,6 +10,15 @@
 # background process that does not auto-restart on crash; this wrapper waits
 # for initial Google sign-in, keeps the daemon up, and stops it cleanly on
 # container shutdown.
+#
+# IMPORTANT:
+#   - Do NOT call `agy remote-control stop` on startup or container shutdown:
+#     `stop` is documented as "Stop the daemon and unregister it". On shutdown
+#     we send SIGTERM directly to `agy remote-control serve` so the container
+#     shuts down cleanly without unregistering the persistent instance.
+#   - Never invoke `agy remote-control serve --help`: it ignores `--help`,
+#     starts a second blocking `serve` process, and hangs. Use `remote-control
+#     --help` or `remote-control start --help` instead.
 set -uo pipefail
 
 NAME="${1:-${REMOTE_CONTROL_NAME:-$(hostname)}}"
@@ -17,31 +26,73 @@ CHECK_INTERVAL="${AGY_RC_CHECK_INTERVAL:-30}"
 RETRY_INTERVAL="${AGY_RC_RETRY_INTERVAL:-15}"
 MAX_FAILS="${AGY_RC_MAX_FAILS:-0}"   # 0 = keep retrying (e.g. while waiting for first login)
 AGY_BIN="${AGY_BIN:-agy}"
+READY_FILE="${AGY_RC_READY_FILE:-/run/agy-remote-daemon.ready}"
+SLEEP_PID=""
+
+status_pid() {
+  printf '%s\n' "$1" | sed -nE 's/.*[Pp][Ii][Dd][[:space:]:=]+([0-9]+).*/\1/p' | head -1
+}
 
 stop_daemon() {
-  "$AGY_BIN" remote-control stop >/dev/null 2>&1 || true
+  local out pid=""
+  if [ -n "$SLEEP_PID" ]; then kill -TERM "$SLEEP_PID" 2>/dev/null || true; fi
+  rm -f "$READY_FILE" 2>/dev/null || true
+
+  # Terminate the `agy remote-control serve` process directly with SIGTERM
+  # instead of calling `agy remote-control stop`, which unregisters the daemon.
+  if [ "${AGY_RC_SKIP_PID_CHECK:-0}" != "1" ]; then
+    out=$("$AGY_BIN" remote-control status 2>&1 || true)
+    pid=$(status_pid "$out")
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+      kill -TERM "$pid" 2>/dev/null || true
+      for _ in 1 2 3 4 5 6; do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 0.5
+      done
+    else
+      pkill -TERM -f '(^|/)agy remote-control serve' 2>/dev/null || true
+    fi
+  fi
   exit 0
 }
 trap stop_daemon TERM INT
 
 is_running() {
-  local out
+  local out pid
   out=$("$AGY_BIN" remote-control status 2>&1) || return 1
-  ! printf '%s\n' "$out" | grep -qiE 'not running|stopped|inactive|not installed|not registered|not signed in|not logged in|unauthenticated'
+  if printf '%s\n' "$out" | grep -qiE 'not running|stopped|inactive|not installed|not registered|not signed in|not logged in|unauthenticated'; then
+    return 1
+  fi
+  if [ "${AGY_RC_SKIP_PID_CHECK:-0}" != "1" ]; then
+    pid=$(status_pid "$out")
+    if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
+      return 1
+    fi
+  fi
+  return 0
+}
+
+sleep_interruptible() {
+  sleep "$1" &
+  SLEEP_PID=$!
+  wait "$SLEEP_PID" 2>/dev/null || true
+  SLEEP_PID=""
 }
 
 cd /workspace 2>/dev/null || true
-
-# Clear any stale PID/state left behind if the previous container stopped hard.
-"$AGY_BIN" remote-control stop >/dev/null 2>&1 || true
+rm -f "$READY_FILE" 2>/dev/null || true
 
 fails=0
 started_once=false
 while true; do
   if is_running; then
+    if [ "$started_once" = false ]; then
+      echo "Remote Control daemon is running as '$NAME' (https://antigravity.google.com)."
+      started_once=true
+      touch "$READY_FILE" 2>/dev/null || true
+    fi
     fails=0
-    sleep "$CHECK_INTERVAL" &
-    wait $! || true
+    sleep_interruptible "$CHECK_INTERVAL"
     continue
   fi
 
@@ -60,9 +111,9 @@ while true; do
     else
       echo "Remote Control daemon restarted as '$NAME'."
     fi
+    touch "$READY_FILE" 2>/dev/null || true
     fails=0
-    sleep "$CHECK_INTERVAL" &
-    wait $! || true
+    sleep_interruptible "$CHECK_INTERVAL"
   else
     fails=$((fails + 1))
     if [ "$fails" -eq 1 ]; then
@@ -75,7 +126,6 @@ while true; do
     if [ "$MAX_FAILS" -gt 0 ] && [ "$fails" -ge "$MAX_FAILS" ]; then
       exit 1
     fi
-    sleep "$RETRY_INTERVAL" &
-    wait $! || true
+    sleep_interruptible "$RETRY_INTERVAL"
   fi
 done
