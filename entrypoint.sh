@@ -67,7 +67,7 @@ rm -f /root/.gemini/policies/unraid-manager.toml
 AGY_SETTINGS_DEFAULT="$SHARE/agy/settings.json"
 AGY_SETTINGS=/root/.gemini/antigravity-cli/settings.json
 AGY_STAMP=/root/.gemini/antigravity-cli/.gemini-unraid-manager-settings-version
-AGY_SETTINGS_VERSION=2
+AGY_SETTINGS_VERSION=3
 agy_stamp=$(cat "$AGY_STAMP" 2>/dev/null || true)
 case "$agy_stamp" in ''|*[!0-9]*) agy_stamp=0 ;; esac
 if [ ! -f "$AGY_SETTINGS" ]; then
@@ -78,7 +78,9 @@ elif [ "$agy_stamp" -lt "$AGY_SETTINGS_VERSION" ]; then
     cp "$AGY_SETTINGS" "$AGY_SETTINGS.bak"
     mv "$AGY_SETTINGS.merged" "$AGY_SETTINGS"
     echo "$AGY_SETTINGS_VERSION" > "$AGY_STAMP"
-    echo "antigravity-cli/settings.json: merged in shipped defaults (backup: settings.json.bak)."
+    echo "antigravity-cli/settings.json: merged in shipped defaults (deny list, schema) underneath your settings (backup: settings.json.bak)."
+    missing=$(gemini-settings-merge --agy-missing-allow "$AGY_SETTINGS_DEFAULT" "$AGY_SETTINGS" 2>/dev/null | tr '\n' ' ')
+    [ -z "$missing" ] || echo "antigravity-cli/settings.json: your allow list was left as is; shipped read-only entries it does not have: $missing"
   else
     rm -f "$AGY_SETTINGS.merged"
     echo "Warning: antigravity-cli/settings.json is not valid JSON; shipped defaults were not merged in."

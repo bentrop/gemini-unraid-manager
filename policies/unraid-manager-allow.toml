@@ -25,6 +25,12 @@ priority = 50
 
 [[rule]]
 toolName = "run_shell_command"
+commandPrefix = "host-status"
+decision = "allow"
+priority = 50
+
+[[rule]]
+toolName = "run_shell_command"
 commandPrefix = "docker inspect"
 decision = "allow"
 priority = 50
@@ -32,6 +38,30 @@ priority = 50
 [[rule]]
 toolName = "run_shell_command"
 commandPrefix = "docker images"
+decision = "allow"
+priority = 50
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "docker image inspect"
+decision = "allow"
+priority = 50
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "boot-mode"
+decision = "allow"
+priority = 50
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "docker-mode"
+decision = "allow"
+priority = 50
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "gemini-login --status"
 decision = "allow"
 priority = 50
 

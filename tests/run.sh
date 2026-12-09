@@ -745,14 +745,28 @@ if [ "$(jq -S . "$TMP/merged2.json")" = "$(jq -S . "$TMP/merged3.json")" ]; then
 
 # Antigravity CLI settings & hooks merges.
 echo "agy settings and hooks merge"
+if jq -e '.toolPermission == "request-review"' "$ROOT/agy/settings.json" >/dev/null; then pass "shipped agy toolPermission is request-review"; else fail "shipped agy toolPermission is not request-review"; fi
 cat > "$TMP/agy-user.json" <<'EOF'
 { "model": "Gemini 4", "permissions": { "allow": ["command(docker ps)"], "deny": ["command(mdcmd delete)"] } }
 EOF
-bash "$ROOT/gemini-settings-merge" --agy-settings "$ROOT/agy/settings.json" "$TMP/agy-user.json" > "$TMP/agy-merged.json"
-if jq -e '.model == "Gemini 4" and .enableTerminalSandbox == false and .toolPermission == "strict"' "$TMP/agy-merged.json" >/dev/null; then pass "agy settings merged defaults under user keys"; else fail "agy settings merge failed"; fi
+# Even if defaults carry toolPermission/enableTerminalSandbox/agentMode, merge
+# must NOT re-add them when absent in the user file (agy strips keys equal to
+# its built-in defaults under sparse persistence).
+cat > "$TMP/agy-defaults-strict.json" <<'EOF'
+{ "$schema": "https://antigravity.google/schemas/v1/settings.json", "toolPermission": "strict", "enableTerminalSandbox": false, "agentMode": "", "permissions": { "allow": ["command(docker ps)", "command(host-status)"], "deny": ["command(mkfs)"] } }
+EOF
+bash "$ROOT/gemini-settings-merge" --agy-settings "$TMP/agy-defaults-strict.json" "$TMP/agy-user.json" > "$TMP/agy-merged.json"
+if jq -e '.model == "Gemini 4" and (has("toolPermission") | not) and (has("enableTerminalSandbox") | not) and (has("agentMode") | not)' "$TMP/agy-merged.json" >/dev/null; then pass "agy merge respects sparse-persisted user defaults (does not re-add toolPermission)"; else fail "agy merge re-injected stripped keys: $(cat "$TMP/agy-merged.json")"; fi
 if jq -e '(.permissions.ask // []) | index("command(*)") == null' "$TMP/agy-merged.json" >/dev/null; then pass "agy permissions.ask does not override allowlist"; else fail "agy permissions.ask still has command(*)"; fi
 if jq -e '.permissions.deny | (index("command(mdcmd delete)") != null) and (index("command(mkfs)") != null)' "$TMP/agy-merged.json" >/dev/null; then pass "agy deny list unioned"; else fail "agy deny list not unioned"; fi
 if jq -e '.permissions.allow == ["command(docker ps)"]' "$TMP/agy-merged.json" >/dev/null; then pass "agy user allow list kept"; else fail "agy user allow list overwritten"; fi
+# Explicit user toolPermission survives merge untouched.
+cat > "$TMP/agy-user-explicit.json" <<'EOF'
+{ "toolPermission": "strict", "permissions": { "allow": ["command(docker ps)"] } }
+EOF
+if bash "$ROOT/gemini-settings-merge" --agy-settings "$ROOT/agy/settings.json" "$TMP/agy-user-explicit.json" | jq -e '.toolPermission == "strict"' >/dev/null; then pass "agy merge keeps explicit user toolPermission"; else fail "agy merge overwrote explicit user toolPermission"; fi
+missing_allow=$(bash "$ROOT/gemini-settings-merge" --agy-missing-allow "$TMP/agy-defaults-strict.json" "$TMP/agy-user.json")
+if [ "$missing_allow" = "command(host-status)" ]; then pass "agy --agy-missing-allow lists missing shipped entries"; else fail "agy --agy-missing-allow got '$missing_allow'"; fi
 
 cat > "$TMP/agy-user-hooks.json" <<'EOF'
 { "my-lint": { "PostToolUse": [ { "matcher": "write_file", "hooks": [ { "type": "command", "command": "/usr/local/bin/lint" } ] } ] } }

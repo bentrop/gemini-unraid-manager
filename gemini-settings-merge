@@ -9,8 +9,13 @@
 #
 #   gemini-settings-merge --agy-settings <defaults.json> <user.json>
 #       Merges Antigravity CLI ~/.gemini/antigravity-cli/settings.json (unions
-#       permissions.deny; keeps user's permissions.allow; sets toolPermission
-#       default if unset).
+#       permissions.deny; keeps user's permissions.allow; never re-injects keys
+#       that agy strips under sparse persistence when set to built-in defaults,
+#       such as toolPermission, enableTerminalSandbox, and agentMode).
+#
+#   gemini-settings-merge --agy-missing-allow <defaults.json> <user.json>
+#       Prints shipped permissions.allow entries not present in the user file
+#       (one per line), without modifying the user file.
 #
 #   gemini-settings-merge --agy-hooks <defaults.json> <user.json>
 #       Merges Antigravity CLI ~/.gemini/config/hooks.json (adds or updates the
@@ -18,10 +23,23 @@
 set -euo pipefail
 
 if [ "${1:-}" = "--agy-settings" ] && [ $# -eq 3 ]; then
+  # agy uses sparse persistence: when the user chooses a built-in default
+  # (e.g. toolPermission="request-review" or enableTerminalSandbox=false), agy
+  # removes that key when rewriting settings.json. Drop those keys from
+  # $defaults before merging so an upgrade never silently overrides the user's
+  # choice.
   jq -s '
     .[0] as $defaults | .[1] as $user |
-    ($defaults * $user)
+    (($defaults | del(.toolPermission, .enableTerminalSandbox, .agentMode)) * $user)
     | .permissions.deny = ((($user.permissions.deny // []) + ($defaults.permissions.deny // [])) | unique)
+  ' "$2" "$3"
+  exit 0
+fi
+
+if [ "${1:-}" = "--agy-missing-allow" ] && [ $# -eq 3 ]; then
+  jq -rs '
+    (.[1].permissions.allow // []) as $have |
+    (.[0].permissions.allow // [])[] | select(. as $e | ($have | index($e)) == null)
   ' "$2" "$3"
   exit 0
 fi
