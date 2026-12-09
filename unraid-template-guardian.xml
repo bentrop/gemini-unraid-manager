@@ -1,0 +1,42 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>gemini-unraid-manager-guardian</Name>
+  <Repository>ghcr.io/bentrop/gemini-unraid-manager:beta</Repository>
+  <Beta>true</Beta>
+  <Registry>https://github.com/bentrop/gemini-unraid-manager/pkgs/container/gemini-unraid-manager</Registry>
+  <Network>none</Network>
+  <MyIP/>
+  <Shell>bash</Shell>
+  <Privileged>true</Privileged>
+  <Support>https://github.com/bentrop/gemini-unraid-manager/issues</Support>
+  <Project>https://github.com/bentrop/gemini-unraid-manager</Project>
+  <ReadMe>https://github.com/bentrop/gemini-unraid-manager/blob/main/docs/security.md#guardian</ReadMe>
+  <License>MIT</License>
+  <Overview>Companion for gemini-unraid-manager. It holds the Docker socket so that the AI agent never gets raw root access. Same image, updated together with the manager.
+
+**What it lets the agent do**
+- Docker: list containers and images, read logs and stats, start, stop, restart. Everything else is refused: container inspect (shows passwords/env vars), exec, create, remove, pull, and the rest.
+- See the host read-only: system, pools, array, SMART health per disk, shares, VMs, plugins, network. Scanned at start and on request (`host-status`), at most once a minute. The scan wakes spun-down disks.
+
+The rules are built into the image. Editing this template cannot widen them. Privileged is needed for the host scan only: it enters the host's namespaces to run Unraid's own tools and reads SMART from the disks. The Docker filter itself runs without any capabilities. No network.
+
+**Setup**
+Install it before gemini-unraid-manager, with autostart on, and keep it above gemini-unraid-manager in the Docker tab so it starts first. Nothing to change in this template.</Overview>
+  <Changes>
+### 0.2.0-beta.1
+- Initial guardian companion template, ported from mygrexit/claude-unraid-manager (socket proxy idea and first version: drxen00).
+</Changes>
+  <Category>Tools:System</Category>
+  <WebUI/>
+  <TemplateURL>https://raw.githubusercontent.com/bentrop/gemini-unraid-manager/main/unraid-template-guardian.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/bentrop/gemini-unraid-manager/main/assets/icon.png</Icon>
+  <ExtraParams>--pid=host --memory 128m --restart unless-stopped</ExtraParams>
+  <PostArgs>/usr/local/bin/guardian</PostArgs>
+  <DonateText/>
+  <DonateLink/>
+  <Requires>Install before gemini-unraid-manager, enable autostart, and keep it above gemini-unraid-manager in the Docker tab (start order).</Requires>
+  <Config Name="Docker Socket" Target="/var/run/docker.sock" Default="/var/run/docker.sock" Mode="ro" Description="The real Docker socket, read-only. Only the guardian gets it." Type="Path" Display="always" Required="true" Mask="false">/var/run/docker.sock</Config>
+  <Config Name="Guardian Directory" Target="/guardian" Default="/var/run/gemini-guardian" Mode="rw" Description="Where the guardian puts its sockets (in RAM). gemini-unraid-manager mounts the same folder read-only." Type="Path" Display="always" Required="true" Mask="false">/var/run/gemini-guardian</Config>
+  <Config Name="Scan interval" Target="HOST_SCAN_MIN_INTERVAL" Default="60" Mode="" Description="Seconds: when the agent asks for a host scan (host-status), a scan younger than this is reused instead of scanning again." Type="Variable" Display="advanced" Required="false" Mask="false">60</Config>
+  <Config Name="Log level" Target="GUARDIAN_LOGLEVEL" Default="INFO" Mode="" Description="INFO logs every refused Docker request. DEBUG also logs allowed ones." Type="Variable" Display="advanced" Required="false" Mask="false">INFO</Config>
+</Container>
