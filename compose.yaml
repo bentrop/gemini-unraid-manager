@@ -72,8 +72,13 @@ services:
       #   "gemini" -> Gemini CLI (@google/gemini-cli; for GEMINI_API_KEY, Vertex AI, or Enterprise)
       AGENT_CLI: agy
       # Start Antigravity Remote Control automatically (access at https://antigravity.google.com).
-      # Set to "false" to disable (only applies when AGENT_CLI=agy).
+      # Only applies when AGENT_CLI=agy. Set REMOTE_CONTROL="false" or REMOTE_CONTROL_NAME="off" to disable.
       REMOTE_CONTROL: "true"
+      # Persistent instance name shown in the Remote Control switcher (empty = container hostname).
+      REMOTE_CONTROL_NAME: ""
+      # "daemon" (default, stable persistent name via `agy remote-control start --name`)
+      # or "interactive" (live tmux mirror via `agy --remote-control`, appends two random words per restart).
+      REMOTE_CONTROL_MODE: daemon
       TZ: UTC
       # Optional language for answers and permission explanations (e.g. de, fr, es). Empty = English.
       GEMINI_LANG: ""

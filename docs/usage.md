@@ -7,10 +7,12 @@ Sessions, Remote Control, sign-in, helper commands, configuration, and local bui
 All access methods steer the same persistent `tmux` session inside the container:
 
 1. **Browser or phone (Remote Control, default with `AGENT_CLI=agy`):**
-   - Enabled automatically on boot (`REMOTE_CONTROL=true`).
-   - Open **[https://antigravity.google.com](https://antigravity.google.com)** signed into the same Google account and pick `gemini-unraid-manager` from the instance switcher.
+   - Enabled automatically on boot (`REMOTE_CONTROL=true`) using Antigravity's named headless daemon (`agy remote-control start --name`), supervised by `agy-remote-daemon`.
+   - Open **[https://antigravity.google.com](https://antigravity.google.com)** signed into the same Google account and pick `gemini-unraid-manager` (or whatever you set in `REMOTE_CONTROL_NAME`) from the instance switcher.
+   - Because daemon mode persists `cliRemoteControlHostname` in `/root/.gemini/config/config.json`, the container keeps **one stable instance name** across restarts instead of spawning a new `<hostname>-<word>-<word>` entry each time.
    - On iOS/Android, add `antigravity.google.com` to your home screen as a **PWA** for push notifications whenever an action awaits approval.
-   - Note: `antigravity.google.com` is Google's remote client for `agy` sessions (the consumer Gemini app does not connect to CLI sessions). Set `REMOTE_CONTROL=false` to disable.
+   - Set `REMOTE_CONTROL=false` or `REMOTE_CONTROL_NAME=off` to disable. Set `REMOTE_CONTROL_MODE=interactive` only if you prefer live mirroring into the `tmux` Console pane (`agy --remote-control`, which generates a fresh two-word suffix per restart).
+   - Note: `antigravity.google.com` is Google's remote client for `agy` sessions (the consumer Gemini app does not connect to CLI sessions).
 2. **Unraid web UI:** Docker tab → click `gemini-unraid-manager` → **Console**. Attaches to `tmux` automatically.
 3. **SSH from your computer:**
    ```bash
@@ -89,7 +91,9 @@ Everything under `## Custom` at the bottom of `/workspace/GEMINI.md` is preserve
 | Variable | Default | Description |
 |---|---|---|
 | `AGENT_CLI` | `agy` | Active CLI: `agy` (default) or `gemini` |
-| `REMOTE_CONTROL` | `true` | Auto-start Antigravity Remote Control (`--remote-control`, `https://antigravity.google.com`). Applies to `AGENT_CLI=agy` |
+| `REMOTE_CONTROL` | `true` | Auto-start Antigravity Remote Control (`https://antigravity.google.com`). Applies to `AGENT_CLI=agy` |
+| `REMOTE_CONTROL_NAME` | container hostname | Persistent instance name shown in `https://antigravity.google.com` (daemon mode). `off` disables Remote Control |
+| `REMOTE_CONTROL_MODE` | `daemon` | `daemon` (persistent named instance via `agy remote-control start --name`) or `interactive` (live `tmux` mirror via `agy --remote-control`, appends random words per restart) |
 | `TZ` | `UTC` | Timezone (e.g. `Europe/Berlin`, `America/New_York`) |
 | `GEMINI_LANG` | *(empty)* | Language for answers and permission explanations (e.g. `de`, `fr`, `es`). Empty = English |
 | `GEMINI_MODEL` | *(empty)* | Optional model override (e.g. `gemini-2.5-pro`). Empty = CLI default |
@@ -128,5 +132,5 @@ bash tests/run.sh
 bash tests/proxy-acceptance.sh gemini-unraid-manager:local
 
 # Lint all shell scripts:
-shellcheck -x -s bash entrypoint.sh generate-gemini-md.sh host boot-mode docker-mode logs gemini-guard gemini-session gemini-settings-merge gemini-login xdg-open host-status guardian guardian-scan healthcheck docker-env docker-wrapper bashrc host-scan.sh tests/run.sh tests/proxy-acceptance.sh
+shellcheck -x -s bash entrypoint.sh generate-gemini-md.sh host boot-mode docker-mode logs gemini-guard gemini-session gemini-settings-merge gemini-login xdg-open agy-remote-daemon host-status guardian guardian-scan healthcheck docker-env docker-wrapper bashrc host-scan.sh tests/run.sh tests/proxy-acceptance.sh
 ```

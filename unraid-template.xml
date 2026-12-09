@@ -36,6 +36,9 @@ Remove the Guardian path and add a path `/var/run/docker.sock` → `/var/run/doc
 **Disclaimer**
 Needs a Google account (works with personal Google AI Pro/Ultra via `agy`), a Gemini API key, or Vertex AI credentials. Not affiliated with Lime Technology or Google. The author accepts no liability for data loss or misconfiguration.</Overview>
   <Changes>
+### 0.2.0-beta.3
+- Persistent Remote Control instance name: switched default `REMOTE_CONTROL_MODE` to `daemon` (`agy remote-control start --name`), supervised cleanly across crashes and restarts, so the container keeps one stable name (`REMOTE_CONTROL_NAME`, default: container hostname) instead of generating a new random two-word suffix on every restart. Added `REMOTE_CONTROL_NAME` (`off` disables) and `REMOTE_CONTROL_MODE` (`daemon` or `interactive`).
+
 ### 0.2.0-beta.2
 - Set `GEMINI_DIR=/root/.gemini` in the image to silence Antigravity CLI's `Failed to resolve GeminiDir ".gemini": must be an absolute path` startup log noise.
 
@@ -69,6 +72,8 @@ Needs a Google account (works with personal Google AI Pro/Ultra via `agy`), a Ge
   <Config Name="Unraid Boot Config" Target="/host/boot" Default="/boot" Mode="ro" Description="Read-only: view plugins, templates, share configs, startup script. Change to rw to let the agent modify Unraid configuration; commands and file writes touching the flash drive then ask first." Type="Path" Display="always" Required="false" Mask="false">/boot</Config>
   <Config Name="Agent CLI" Target="AGENT_CLI" Default="agy" Mode="" Description="Which CLI runs inside tmux: 'agy' (Antigravity CLI, default — supports Google AI Pro/Ultra sign-in and Remote Control) or 'gemini' (@google/gemini-cli — for GEMINI_API_KEY, Vertex AI, or Enterprise). Both share GEMINI.md and gemini-guard." Type="Variable" Display="always" Required="true" Mask="false">agy</Config>
   <Config Name="Remote Control" Target="REMOTE_CONTROL" Default="true" Mode="" Description="Start Antigravity Remote Control automatically (access from any browser or phone at https://antigravity.google.com). Set to false to disable. Only applies to AGENT_CLI=agy." Type="Variable" Display="always" Required="false" Mask="false">true</Config>
+  <Config Name="Remote Control Name" Target="REMOTE_CONTROL_NAME" Default="" Mode="" Description="Persistent instance name shown in https://antigravity.google.com (daemon mode). Empty = container hostname, 'off' = disabled." Type="Variable" Display="always" Required="false" Mask="false"></Config>
+  <Config Name="Remote Control Mode" Target="REMOTE_CONTROL_MODE" Default="daemon" Mode="" Description="'daemon' (default): keeps one persistent instance name via agy remote-control start --name. 'interactive': mirrors the live tmux pane via agy --remote-control (generates a fresh random two-word suffix per restart)." Type="Variable" Display="advanced" Required="false" Mask="false">daemon</Config>
   <Config Name="Timezone" Target="TZ" Default="UTC" Mode="" Description="Your timezone (e.g. America/New_York, Europe/Berlin)." Type="Variable" Display="always" Required="false" Mask="false">UTC</Config>
   <Config Name="Language" Target="GEMINI_LANG" Default="" Mode="" Description="Language for answers and permission explanations (e.g. de, fr, es, nl). Empty = English." Type="Variable" Display="always" Required="false" Mask="false"></Config>
   <Config Name="Gemini API Key" Target="GEMINI_API_KEY" Default="" Mode="" Description="Optional. Leave empty to log in with a Google account (OAuth) from the Console. Set it to bill usage to a Google AI Studio API key instead." Type="Variable" Display="always" Required="false" Mask="true"></Config>

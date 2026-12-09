@@ -60,7 +60,7 @@ Credentials persist in appdata (`/root/.gemini/`) across restarts and image upda
 
 ### 2. Connect day-to-day
 
-- **Browser or phone (Remote Control, default with `AGENT_CLI=agy`):** Open **[https://antigravity.google.com](https://antigravity.google.com)** signed into the same Google account and pick `gemini-unraid-manager` in the instance switcher. On mobile, add `antigravity.google.com` to your home screen as a **PWA** for push notifications when an action awaits approval. (Set `REMOTE_CONTROL=false` to disable.)
+- **Browser or phone (Remote Control, default with `AGENT_CLI=agy`):** Open **[https://antigravity.google.com](https://antigravity.google.com)** signed into the same Google account and pick `gemini-unraid-manager` (or your `REMOTE_CONTROL_NAME`) in the instance switcher. Runs as a supervised persistent daemon (`REMOTE_CONTROL_MODE=daemon`, default) so the instance keeps one stable name across restarts. On mobile, add `antigravity.google.com` to your home screen as a **PWA** for push notifications when an action awaits approval. (Set `REMOTE_CONTROL=false` or `REMOTE_CONTROL_NAME=off` to disable.)
 - **Unraid Web Console:** **Docker** tab → `gemini-unraid-manager` → **Console** (`Ctrl-b` then `d` detaches without stopping the agent; hold **Shift** while dragging to copy text).
 - **SSH / host shortcut:** `ssh -t root@<unraid-ip> docker exec -it gemini-unraid-manager bash` (or install the one-word `gemini-unraid` shortcut — see [docs/usage.md](docs/usage.md)).
 

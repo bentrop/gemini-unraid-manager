@@ -1,0 +1,81 @@
+#!/bin/bash
+# agy-remote-daemon — supervises Antigravity CLI's named headless Remote Control
+# daemon (`agy remote-control start --name <name>`) inside a systemd-free container.
+#
+# Why: `agy --remote-control` (interactive mode) generates a fresh random
+# `<hostname>-<word>-<word>` name on every start. `agy remote-control start`
+# keeps one persistent instance name (`cliRemoteControlHostname` in
+# ~/.gemini/config/config.json) across container restarts. Because Linux
+# containers lack systemd, `agy remote-control start` runs as a plain
+# background process that does not auto-restart on crash; this wrapper waits
+# for initial Google sign-in, keeps the daemon up, and stops it cleanly on
+# container shutdown.
+set -uo pipefail
+
+NAME="${1:-${REMOTE_CONTROL_NAME:-$(hostname)}}"
+CHECK_INTERVAL="${AGY_RC_CHECK_INTERVAL:-30}"
+RETRY_INTERVAL="${AGY_RC_RETRY_INTERVAL:-15}"
+MAX_FAILS="${AGY_RC_MAX_FAILS:-0}"   # 0 = keep retrying (e.g. while waiting for first login)
+AGY_BIN="${AGY_BIN:-agy}"
+
+stop_daemon() {
+  "$AGY_BIN" remote-control stop >/dev/null 2>&1 || true
+  exit 0
+}
+trap stop_daemon TERM INT
+
+is_running() {
+  local out
+  out=$("$AGY_BIN" remote-control status 2>&1) || return 1
+  ! printf '%s\n' "$out" | grep -qiE 'not running|stopped|inactive|not installed|not registered'
+}
+
+cd /workspace 2>/dev/null || true
+
+# Clear any stale PID/state left behind if the previous container stopped hard.
+"$AGY_BIN" remote-control stop >/dev/null 2>&1 || true
+
+fails=0
+started_once=false
+while true; do
+  if is_running; then
+    fails=0
+    sleep "$CHECK_INTERVAL" &
+    wait $! || true
+    continue
+  fi
+
+  out=$("$AGY_BIN" remote-control start --name "$NAME" 2>&1)
+  rc=$?
+  if [ "$rc" -eq 0 ]; then
+    for _ in 1 2 3 4 5; do
+      is_running && break
+      sleep 0.5
+    done
+  fi
+  if [ "$rc" -eq 0 ] && is_running; then
+    if [ "$started_once" = false ]; then
+      echo "Remote Control daemon started as '$NAME' (https://antigravity.google.com)."
+      started_once=true
+    else
+      echo "Remote Control daemon restarted as '$NAME'."
+    fi
+    fails=0
+    sleep "$CHECK_INTERVAL" &
+    wait $! || true
+  else
+    fails=$((fails + 1))
+    if [ "$fails" -eq 1 ]; then
+      if printf '%s\n' "$out" | grep -qiE 'sign.?in|auth|login|credential|unauthenticated'; then
+        echo "Remote Control daemon waiting for Google sign-in (open Console once; it will start automatically afterwards)."
+      else
+        echo "Remote Control daemon did not start yet (retrying): $(printf '%s' "$out" | head -c 200)" >&2
+      fi
+    fi
+    if [ "$MAX_FAILS" -gt 0 ] && [ "$fails" -ge "$MAX_FAILS" ]; then
+      exit 1
+    fi
+    sleep "$RETRY_INTERVAL" &
+    wait $! || true
+  fi
+done

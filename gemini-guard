@@ -90,7 +90,7 @@ case "$tool" in
     # Canonicalise .., ., and // segments even when the target does not exist yet.
     norm_path=$(realpath -m -- "$fpath" 2>/dev/null || printf '%s\n' "$fpath" | sed -E 's#/+#/#g; s#/(\./)+#/#g')
     # Hard-block edits to the container's own security guardrails (settings, hooks, policies, guard script).
-    if printf '%s\n' "$norm_path" | grep -Eq '(^|/)\.gemini/(settings\.json|policies(/|$)|config/hooks\.json|antigravity-cli/settings\.json)|(^|/)(\.|_)agents?/hooks\.json$|^/usr/local/bin/(gemini-guard|host|host-status|boot-mode|docker|docker-env|docker-mode|logs|guardian|guardian-scan|healthcheck|entrypoint\.sh|gemini-session|gemini-settings-merge)$|^/etc/bash\.bashrc$'; then
+    if printf '%s\n' "$norm_path" | grep -Eq '(^|/)\.gemini/(settings\.json|policies(/|$)|config/hooks\.json|antigravity-cli/settings\.json)|(^|/)(\.|_)agents?/hooks\.json$|^/usr/local/bin/(gemini-guard|host|host-status|boot-mode|docker|docker-env|docker-mode|logs|guardian|guardian-scan|healthcheck|agy-remote-daemon|entrypoint\.sh|gemini-session|gemini-settings-merge)$|^/etc/bash\.bashrc$'; then
       emit_block "modifying security guardrail configuration ($norm_path)"
     fi
     # Always ask when editing the Unraid flash drive while mounted read-write.
@@ -165,7 +165,7 @@ INVOKE="${CMD_START}(${SH}[[:space:]]+-[a-z]*c[[:space:]]+)?${Q}(/[^[:space:]\"'
 WRITE_VERBS='(cp|mv|rsync|install|ln|tee|rm|mkdir|touch|truncate|chmod|chown|sed|tar|unzip|dd|curl|wget|cd|find|xargs)'
 RSYNC_REMOTE="rsync[[:space:]]+[^;&|]*(@|rsync:/|[[:space:]][^[:space:]/\"']+:[^[:space:]]*)"
 FLASH="/(host/)?boot(/|${T})"
-GUARD_FILES='(\.gemini/(settings\.json|policies(/|$)|config/hooks\.json|antigravity-cli/settings\.json)|(\.|_)agents?/hooks\.json|/usr/local/bin/(gemini-guard|host|host-status|boot-mode|docker|docker-env|docker-mode|logs|guardian|guardian-scan|healthcheck)|/etc/bash\.bashrc)'
+GUARD_FILES='(\.gemini/(settings\.json|policies(/|$)|config/hooks\.json|antigravity-cli/settings\.json)|(\.|_)agents?/hooks\.json|/usr/local/bin/(gemini-guard|host|host-status|boot-mode|docker|docker-env|docker-mode|logs|guardian|guardian-scan|healthcheck|agy-remote-daemon)|/etc/bash\.bashrc)'
 DOCKER_HOSTY="(--privileged|--pid[= ]host|--net(work)?[= ]host|--ipc[= ]host|--userns[= ]host|--cap-add|--security-opt|(-v|--volume)([[:space:]]*|=)[\"']?/(:|boot[:/])|--mount[[:space:]]*[^[:space:]]*(source|src)=/(,|boot([,/\"'[:space:]]|$))|docker\.sock)"
 FLASH_TOUCH="(>>?[[:space:]]*${Q}${FLASH}|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*${Q}${FLASH}|${B}plugin[[:space:]]+(install|remove|update)${T})"
 ask_rules=(

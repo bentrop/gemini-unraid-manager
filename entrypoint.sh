@@ -4,6 +4,8 @@ set -euo pipefail
 SESSION="${TMUX_SESSION:-main}"
 CONTINUE="${CONTINUE:-true}"
 REMOTE_CONTROL="${REMOTE_CONTROL:-true}"
+REMOTE_CONTROL_NAME="${REMOTE_CONTROL_NAME:-$(hostname)}"
+REMOTE_CONTROL_MODE="${REMOTE_CONTROL_MODE:-daemon}"
 export AGENT_CLI="${AGENT_CLI:-agy}"
 export HOST_HELPER_IMAGE="${HOST_HELPER_IMAGE:-alpine:3.21}"
 rm -f /tmp/login-url.txt 2>/dev/null || true
@@ -185,12 +187,17 @@ fi
 # ── Build CLI-specific launch arguments ──────────────────────────────────────
 ARGS=()
 RC_ACTIVE=false
+RC_DAEMON_PID=""
 if [ "$AGENT_CLI" = "agy" ]; then
   [ "$CONTINUE" = "true" ] && ARGS+=(--continue)
   case "$REMOTE_CONTROL" in
     true|1|yes|on)
-      ARGS+=(--remote-control)
-      RC_ACTIVE=true
+      if [ -n "$REMOTE_CONTROL_NAME" ] && [ "$REMOTE_CONTROL_NAME" != "off" ]; then
+        RC_ACTIVE=true
+        if [ "$REMOTE_CONTROL_MODE" = "interactive" ]; then
+          ARGS+=(--remote-control)
+        fi
+      fi
       ;;
   esac
   [ -n "${GEMINI_MODEL:-}" ] && ARGS+=(--model "$GEMINI_MODEL")
@@ -212,20 +219,32 @@ if ! tmux has-session -t "=$SESSION" 2>/dev/null; then
   tmux send-keys -t "=$SESSION:" "clear; $(printf '%q ' gemini-session "${ARGS[@]}")" C-m
 fi
 
+# Start the persistent named Remote Control daemon when in daemon mode (default).
+if [ "$RC_ACTIVE" = true ] && [ "$REMOTE_CONTROL_MODE" != "interactive" ]; then
+  /usr/local/bin/agy-remote-daemon "$REMOTE_CONTROL_NAME" &
+  RC_DAEMON_PID=$!
+fi
+
 echo "Gemini Unraid Manager is running (CLI: $AGENT_CLI)."
 echo "  Attach: docker exec -it \$(hostname) tmux attach -t $SESSION"
-if [ "$RC_ACTIVE" = true ]; then
-  echo "  Remote: https://antigravity.google.com (select '$(hostname)' in the instance switcher)"
+if [ "$RC_ACTIVE" = true ] && [ "$REMOTE_CONTROL_MODE" = "interactive" ]; then
+  echo "  Remote: https://antigravity.google.com (interactive mode: '$(hostname)-…' in the instance switcher)"
+elif [ "$RC_ACTIVE" = true ]; then
+  echo "  Remote: https://antigravity.google.com (select '$REMOTE_CONTROL_NAME' in the instance switcher)"
 elif [ "$AGENT_CLI" = "agy" ]; then
-  echo "  Remote: Remote Control is disabled (set REMOTE_CONTROL=true to enable)"
+  echo "  Remote: Remote Control is disabled (set REMOTE_CONTROL=true and REMOTE_CONTROL_NAME to enable)"
 else
   echo "  Remote: Remote Control requires AGENT_CLI=agy"
 fi
 gemini-login --status 2>/dev/null | sed 's/^/  /' || true
 
-# Keep the container alive without burning CPU. On stop, end the tmux server
-# first so the agent shuts down cleanly instead of being killed with the container.
+# Keep the container alive without burning CPU. On stop, end the Remote Control
+# daemon and tmux server first so the agent shuts down cleanly.
 shutdown() {
+  if [ -n "$RC_DAEMON_PID" ]; then
+    kill -TERM "$RC_DAEMON_PID" 2>/dev/null || true
+    wait "$RC_DAEMON_PID" 2>/dev/null || true
+  fi
   tmux kill-server 2>/dev/null || true
   exit 0
 }

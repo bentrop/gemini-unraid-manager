@@ -938,6 +938,58 @@ echo '{"/workspace":"conv-1"}' > "$AGY_CFG/cache/last_conversations.json"
 first=$(run_agy_session)
 if [ "$first" = "--continue --remote-control --model Gemini 4" ]; then pass "agy with history: --continue and --remote-control kept"; else fail "agy with history: got '$first'"; fi
 
+# ── agy-remote-daemon: persistent named daemon supervision ──────────────────
+echo "agy-remote-daemon"
+RC_STATE="$TMP/rc-state"
+RC_LOG="$TMP/rc-log"
+cat > "$TMP/bin/fake-agy-rc" <<'EOF'
+#!/bin/bash
+printf '%s\n' "$*" >> "$RC_LOG"
+case "${1:-} ${2:-}" in
+  "remote-control start")
+    if [ -f "$RC_STATE.need-login" ]; then
+      echo "Error: authentication required — please sign in first" >&2
+      exit 1
+    fi
+    printf '%s\n' "$4" > "$RC_STATE.running"
+    echo "Started daemon as $4 (PID 12345)"
+    exit 0
+    ;;
+  "remote-control status")
+    if [ -f "$RC_STATE.running" ]; then
+      echo "Running (PID 12345, name: $(cat "$RC_STATE.running"))"
+      exit 0
+    fi
+    echo "Remote control daemon is not running"
+    exit 1
+    ;;
+  "remote-control stop")
+    rm -f "$RC_STATE.running"
+    exit 0
+    ;;
+esac
+EOF
+chmod +x "$TMP/bin/fake-agy-rc"
+# Starts with --name, waits through sign-in failure, then restarts cleanly and stops on SIGTERM.
+: > "$RC_LOG"
+touch "$RC_STATE.need-login"
+RC_STATE="$RC_STATE" RC_LOG="$RC_LOG" AGY_BIN="$TMP/bin/fake-agy-rc" \
+  AGY_RC_CHECK_INTERVAL=1 AGY_RC_RETRY_INTERVAL=1 \
+  bash "$ROOT/agy-remote-daemon" "my-unraid" > "$TMP/rc-daemon.out" 2>&1 &
+RC_PID=$!
+sleep 1.2
+if grep -q "waiting for Google sign-in" "$TMP/rc-daemon.out"; then pass "daemon waits cleanly for Google sign-in"; else fail "daemon login wait: $(cat "$TMP/rc-daemon.out")"; fi
+rm -f "$RC_STATE.need-login"
+for _ in $(seq 20); do [ -f "$RC_STATE.running" ] && break; sleep 0.2; done
+if [ "$(cat "$RC_STATE.running" 2>/dev/null || true)" = "my-unraid" ]; then pass "daemon starts automatically once signed in with --name"; else fail "daemon did not start: $(cat "$RC_LOG")"; fi
+# Simulate daemon crash: supervisor must bring it back with the same --name.
+rm -f "$RC_STATE.running"
+for _ in $(seq 20); do [ -f "$RC_STATE.running" ] && break; sleep 0.2; done
+if [ "$(cat "$RC_STATE.running" 2>/dev/null || true)" = "my-unraid" ] && grep -q "restarted as 'my-unraid'" "$TMP/rc-daemon.out"; then pass "daemon auto-restarts after crash with same name"; else fail "daemon did not restart: $(cat "$TMP/rc-daemon.out")"; fi
+kill -TERM "$RC_PID" 2>/dev/null || true
+wait "$RC_PID" 2>/dev/null || true
+if [ ! -f "$RC_STATE.running" ] && tail -1 "$RC_LOG" | grep -qx "remote-control stop"; then pass "daemon stops cleanly on SIGTERM"; else fail "daemon stop on SIGTERM: $(tail -3 "$RC_LOG")"; fi
+
 # ── logs helper ──────────────────────────────────────────────────────────────
 echo "logs helper"
 LOGOUT="$TMP/logs.out"

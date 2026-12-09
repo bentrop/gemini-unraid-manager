@@ -57,12 +57,12 @@ COPY bashrc                /usr/local/share/gemini-unraid-manager/bashrc
 RUN printf '\n' >> /etc/bash.bashrc && cat /usr/local/share/gemini-unraid-manager/bashrc >> /etc/bash.bashrc
 COPY settings.json         /usr/local/share/gemini-unraid-manager/settings.json
 COPY docker-wrapper        /usr/local/bin/docker
-COPY entrypoint.sh generate-gemini-md.sh host boot-mode docker-mode docker-env logs gemini-guard gemini-session gemini-settings-merge gemini-login xdg-open host-status guardian guardian-scan healthcheck /usr/local/bin/
+COPY entrypoint.sh generate-gemini-md.sh host boot-mode docker-mode docker-env logs gemini-guard gemini-session gemini-settings-merge gemini-login xdg-open agy-remote-daemon host-status guardian guardian-scan healthcheck /usr/local/bin/
 RUN chmod +x /usr/local/bin/docker /usr/local/bin/entrypoint.sh /usr/local/bin/generate-gemini-md.sh \
              /usr/local/bin/host /usr/local/bin/boot-mode /usr/local/bin/docker-mode /usr/local/bin/logs \
              /usr/local/bin/gemini-guard /usr/local/bin/gemini-session /usr/local/bin/gemini-settings-merge \
-             /usr/local/bin/gemini-login /usr/local/bin/xdg-open /usr/local/bin/host-status \
-             /usr/local/bin/guardian /usr/local/bin/guardian-scan /usr/local/bin/healthcheck
+             /usr/local/bin/gemini-login /usr/local/bin/xdg-open /usr/local/bin/agy-remote-daemon \
+             /usr/local/bin/host-status /usr/local/bin/guardian /usr/local/bin/guardian-scan /usr/local/bin/healthcheck
 
 # - AGENT_CLI=agy: default for Google AI Pro/Ultra consumer subscriptions; use `gemini` for API key / Vertex AI / Enterprise.
 # - BROWSER=/usr/local/bin/xdg-open: captures clean single-line OAuth URLs for Console & Docker Logs.
@@ -71,6 +71,7 @@ RUN chmod +x /usr/local/bin/docker /usr/local/bin/entrypoint.sh /usr/local/bin/g
 # - NO_BROWSER=true: prevents headless browser-launch hangs.
 ENV AGENT_CLI=agy \
     REMOTE_CONTROL=true \
+    REMOTE_CONTROL_MODE=daemon \
     BROWSER=/usr/local/bin/xdg-open \
     GEMINI_DIR=/root/.gemini \
     GEMINI_FORCE_FILE_STORAGE=true \
