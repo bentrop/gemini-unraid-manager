@@ -7,19 +7,24 @@
 # exercised outside the container (see tests/run.sh).
 set -euo pipefail
 
-DEST="${GEMINI_MD_DEST:-/workspace/GEMINI.md}"
+DEST_FINAL="${GEMINI_MD_DEST:-/workspace/GEMINI.md}"
+# Written next to it and moved into place at the end: the file can be
+# refreshed while the agent runs (see the entrypoint), and it must never
+# read half of it.
+DEST="$DEST_FINAL.tmp.$$"
+trap 'rm -f "$DEST"' EXIT
 SHARE="${GEMINI_MD_SHARE:-/usr/local/share/gemini-unraid-manager}"
 BASE="$SHARE/gemini-md/base.md"
 SNIP="$SHARE/gemini-md/snippets"
 DOCKER_SOCK="${DOCKER_SOCK:-/var/run/docker.sock}"
+# Where Docker is (guardian or raw socket), as everywhere in the container.
+# shellcheck source=docker-env
+. "$(dirname "$0")/docker-env"
+# full (raw socket), proxy (filtering socket proxy) or none; see docker-mode.
+DOCKER_MODE=$(DOCKER_SOCK="$DOCKER_SOCK" docker-mode 2>/dev/null || echo none)
 MARKER_START="## Detected Environment"
 MARKER_CUSTOM="## Custom"
 
-# ── Preserve user's custom section if it exists ──────────────────────────────
-CUSTOM_SECTION=""
-if [ -f "$DEST" ] && grep -q "^$MARKER_CUSTOM" "$DEST"; then
-  CUSTOM_SECTION=$(sed -n "/^$MARKER_CUSTOM/,\$p" "$DEST")
-fi
 
 # ── Write the base rules ────────────────────────────────────────────────────
 cp "$BASE" "$DEST"
@@ -30,49 +35,15 @@ if [ -n "${GEMINI_LANG:-}" ]; then
 
 ## Language
 
-Respond in ${GEMINI_LANG}. Use English for technical terms (Docker, ZFS, container names, CLI commands).
+Respond in ${GEMINI_LANG}, and write your permission explanations in it too. Use English for technical terms (Docker, ZFS, container names, CLI commands).
 
 EOF
 fi
 
 # ── Host scan script ─────────────────────────────────────────────────────────
-# Runs on the Unraid host through the `host` wrapper (nsenter into PID 1), so
-# every command below is the host's own binary (GNU grep, zpool, mdcmd, ...).
-# One ::KEY::value line per item. Values that span several lines are joined
-# with "|" so the whole value stays on its ::KEY:: line; lists use ",".
-read -r -d '' SCAN_SCRIPT <<'EOF' || true
-echo "::VERSION::$(grep -oP "(?<=version=\")[^\"]+" /etc/unraid-version 2>/dev/null)"
-echo "::HOSTNAME::$(hostname)"
-echo "::CPU::$(grep -m1 "model name" /proc/cpuinfo 2>/dev/null | cut -d: -f2 | xargs)"
-echo "::RAM::$(free -h 2>/dev/null | awk "/Mem:/{print \$2}")"
-echo "::UPTIME::$(uptime -p 2>/dev/null || uptime | sed "s/.*up /up /" | sed "s/,.*load.*//")"
-echo "::NETNS::$(readlink /proc/self/ns/net 2>/dev/null)"
-
-if command -v zpool >/dev/null 2>&1; then
-  echo "::ZFS_POOLS::$(zpool list -Ho name,size,alloc,free,health 2>/dev/null | tr "\n" "|")"
-  echo "::ZFS_DATASETS::$(zfs list -Ho name,used,avail,mountpoint 2>/dev/null | head -30 | tr "\n" "|")"
-  # -t: snapshots inherit the property and would be listed too.
-  echo "::ZFS_ENCRYPTED::$(zfs get -Ho name,value encryption -t filesystem,volume 2>/dev/null | grep -v "off$" | awk "{print \$1}" | tr "\n" ",")"
-fi
-if command -v btrfs >/dev/null 2>&1; then
-  # Full output incl. device lines; loop-backed images are filtered out later.
-  echo "::BTRFS::$(btrfs filesystem show 2>/dev/null | tr "\n" "|")"
-fi
-echo "::ARRAY_STATE::$(mdcmd status 2>/dev/null | grep -E "^mdState=|^mdNumDisks=" | tr "\n" "|")"
-echo "::SHARES::$(ls /mnt/user/ 2>/dev/null | tr "\n" ",")"
-echo "::POOLS::$(ls /boot/config/pools/*.cfg 2>/dev/null | xargs -r -I{} basename {} .cfg | tr "\n" ",")"
-
-if command -v virsh >/dev/null 2>&1; then
-  # name:state per VM (names may contain spaces, states never contain ":").
-  echo "::VMS::$(virsh list --all --name 2>/dev/null | grep -v "^$" | while IFS= read -r vm; do echo "$vm:$(virsh domstate "$vm" 2>/dev/null)"; done | tr "\n" "|")"
-fi
-
-echo "::PLUGINS::$(ls /boot/config/plugins/*.plg 2>/dev/null | xargs -r -I{} basename {} .plg | tr "\n" ",")"
-# User Scripts plugin: one folder per script, optional name and description files.
-# Emits folder:display-name:description per script.
-echo "::USERSCRIPTS::$(for d in /boot/config/plugins/user.scripts/scripts/*/; do [ -d "$d" ] || continue; f=$(basename "$d"); n=$(head -c 80 "$d/name" 2>/dev/null | tr -d "\n|:"); printf "%s:%s:%s\n" "$f" "${n:-$f}" "$(head -c 120 "$d/description" 2>/dev/null | tr "\n|" "  ")"; done | tr "\n" "|")"
-echo "::NETWORK::$(ip -br addr show 2>/dev/null | grep -v "^lo " | awk "{print \$1,\$2,\$3}" | tr "\n" ",")"
-EOF
+# host-scan.sh runs on the Unraid host through the `host` wrapper (nsenter
+# into PID 1) and prints one ::KEY::value line per item; see that file.
+SCAN_SCRIPT=$(cat "$SHARE/host-scan.sh")
 
 SCAN=""
 # First line of a ::KEY:: entry (values never contain newlines, see above).
@@ -82,6 +53,55 @@ lines() { get "$1" | tr '|' '\n' | sed '/^$/d'; }
 # A ","-joined value as "a, b, c".
 csv()   { get "$1" | sed 's/,$//; s/,/, /g'; }
 
+# Container snapshot; `docker ps` works with the raw socket and through the proxy.
+# "Commands: …" hints name `host` commands, which exist only with the raw socket.
+cmds() {
+  [ "$DOCKER_MODE" = full ] || return 0
+  echo "Commands: $1"
+  echo ""
+}
+
+# Behind the guardian the host scan comes from its scan service (scan.sock
+# in a directory mounted here read-only): a fresh scan at every start, like
+# the scan through `host` with the raw socket (one younger than a minute is
+# reused; at boot the guardian has just made one). At boot both containers
+# start together, so give the socket a moment.
+GUARDIAN_DIR="${GUARDIAN_DIR:-/run/guardian}"
+GUARDIAN_DIR="${GUARDIAN_DIR%/}"
+# The directory of a proxy socket DOCKER_HOST points at (also an older or
+# other proxy's) is no path for the agent to work in either.
+PROXY_DIR=""
+case "${DOCKER_HOST:-}" in unix://*/*) PROXY_DIR=$(dirname "${DOCKER_HOST#unix://}") ;; esac
+read_guardian_scan() {
+  local sock="$GUARDIAN_DIR/scan.sock" wait="${HOST_SCAN_START_WAIT:-30}" _
+  [ -d "$GUARDIAN_DIR" ] || return 0
+  for _ in $(seq "$wait"); do
+    [ -S "$sock" ] && break
+    sleep 1
+  done
+  [ -S "$sock" ] || return 0
+  echo fresh | timeout 255 socat -t 250 - "UNIX-CONNECT:$sock" 2>/dev/null || true
+}
+
+list_containers() {
+  local containers count
+  containers=$(docker ps -a --format '- {{.Names}} ({{.Image}}, {{.Status}})' 2>/dev/null || true)
+  count=$(printf '%s' "$containers" | grep -c . || true)
+  echo "### Containers (${count} total)"
+  echo ""
+  printf '%s\n' "$containers" | head -40
+  if [ "$count" -gt 40 ]; then
+    echo "- … and $((count - 40)) more (list truncated; use \`docker ps -a\` for all)"
+  fi
+  echo ""
+  if [ "$DOCKER_MODE" = proxy ]; then
+    echo "_Snapshot from container start: names, images and status only. Use \`docker ps -a\` and \`logs <name>\` for current state and details._"
+  else
+    echo "_Snapshot from container start: names, images and status only. Use \`docker ps -a\`, \`docker inspect <name>\` and \`logs <name>\` for current state and details._"
+  fi
+  echo ""
+}
+
 # ── Discovery scan ───────────────────────────────────────────────────────────
 {
   echo ""
@@ -90,12 +110,23 @@ csv()   { get "$1" | sed 's/,$//; s/,/, /g'; }
   echo "_Auto-generated on $(date '+%Y-%m-%d %H:%M'). Do not edit — this section is refreshed on every container start._"
   echo ""
 
-  if [ -S "$DOCKER_SOCK" ]; then
-    cat "$SNIP/docker-socket.md"
+  if [ "$DOCKER_MODE" = proxy ] || [ "$DOCKER_MODE" = full ]; then
+    if [ "$DOCKER_MODE" = proxy ]; then
+      cat "$SNIP/docker-proxy.md"
+      SCAN=$(read_guardian_scan)
+      grep -q '^::HOSTNAME::.' <<< "$SCAN" || SCAN=""
+    else
+      cat "$SNIP/docker-socket.md"
+      # Bounded like the guardian's scan: a hanging disk must not keep the
+      # container from starting.
+      SCAN=$(timeout -k 5 150 host sh -c "$SCAN_SCRIPT" 2>/dev/null) || SCAN=""
+    fi
 
-    SCAN=$(host sh -c "$SCAN_SCRIPT" 2>/dev/null) || SCAN=""
-
-    if [ -z "$SCAN" ]; then
+    if [ -z "$SCAN" ] && [ "$DOCKER_MODE" = proxy ]; then
+      echo ""
+      echo "_No host scan: the guardian did not answer (gemini-unraid-manager-guardian not running, or its directory not mounted at \`$GUARDIAN_DIR\`), or its scan failed. System, storage, VM and plugin details are missing. Tell the user to check the guardian in the Docker tab (its log says why); \`host-status\` tries again._"
+      echo ""
+    elif [ -z "$SCAN" ]; then
       echo ""
       echo "_Host scan failed (helper image not available or Docker unreachable), so system, storage, VM and plugin details are missing. Restart the container to retry, or run \`host uptime\` to check._"
       echo ""
@@ -112,6 +143,11 @@ csv()   { get "$1" | sed 's/,$//; s/,/, /g'; }
       echo "- **Unraid ${VERSION:-unknown}** | ${CPU:-unknown CPU} | ${RAM:-?} RAM | Hostname: ${HOST:-unknown}"
       echo "- ${UPTIME:-uptime unknown}"
       echo ""
+      if [ "$DOCKER_MODE" = proxy ]; then
+        SCAN_AT=$(get SCAN_AT)
+        echo "_Host details below were scanned at $(date -d "@${SCAN_AT:-0}" '+%Y-%m-%d %H:%M' 2>/dev/null || echo '?') by the guardian. For the current state (with \`zpool status\`, parity check and per-disk status) run \`host-status\`._"
+        echo ""
+      fi
 
       # ── Storage ────────────────────────────────────────────────────────────
       echo "### Storage"
@@ -152,8 +188,7 @@ csv()   { get "$1" | sed 's/,$//; s/,/, /g'; }
           echo "Encrypted datasets: ${ZFS_ENCRYPTED}"
           echo ""
         fi
-        echo "Commands: \`host zpool status\`, \`host zfs list\`, \`host zpool scrub <pool>\`"
-        echo ""
+        cmds "\`host zpool status\`, \`host zfs list\`, \`host zpool scrub <pool>\`"
       fi
 
       if [ -n "$BTRFS" ]; then
@@ -161,8 +196,7 @@ csv()   { get "$1" | sed 's/,$//; s/,/, /g'; }
         echo ""
         echo "$BTRFS" | awk '{print "  " $0}'
         echo ""
-        echo "Commands: \`host btrfs filesystem show\`, \`host btrfs scrub status <mount>\`, \`host btrfs filesystem usage <mount>\`"
-        echo ""
+        cmds "\`host btrfs filesystem show\`, \`host btrfs scrub status <mount>\`, \`host btrfs filesystem usage <mount>\`"
       fi
 
       ARRAY_MDSTATE=$(printf '%s' "$ARRAY_STATE" | grep -oP '(?<=mdState=)\w+' || true)
@@ -170,14 +204,21 @@ csv()   { get "$1" | sed 's/,$//; s/,/, /g'; }
       if [ -n "$ARRAY_MDSTATE" ] && [ "${ARRAY_DISKS:-0}" != "0" ]; then
         echo "**Unraid array:** ${ARRAY_MDSTATE} (mdNumDisks=${ARRAY_DISKS})"
         echo ""
-        echo "Commands: \`host mdcmd status\`"
-        echo ""
+        cmds "\`host mdcmd status\`"
       elif [ -n "$ARRAY_MDSTATE" ]; then
         # Unraid 7 can run the array service with no data disks at all.
         echo "**Unraid array:** ${ARRAY_MDSTATE} with 0 data disks (pool-only setup; all data lives on pools)."
         echo ""
       else
         echo "**Unraid array:** state unknown (\`mdcmd status\` returned nothing)."
+        echo ""
+      fi
+
+      # SMART: only disks whose health is not PASSED/OK, so a failing disk is
+      # seen at the start of a session; details through host-status.
+      SMART_BAD=$(lines SMART | awk -F: 'NF >= 4 && $3 != "PASSED" && $3 != "OK" && $3 != "unknown" { printf "%s%s (%s: %s)", sep, $1, $2, $3; sep = ", " }')
+      if [ -n "$SMART_BAD" ]; then
+        echo "**SMART warnings:** ${SMART_BAD}. Tell the user; \`host-status\` shows the counters."
         echo ""
       fi
 
@@ -199,17 +240,7 @@ csv()   { get "$1" | sed 's/,$//; s/,/, /g'; }
     fi
 
     # ── Docker containers ────────────────────────────────────────────────────
-    CONTAINERS=$(docker ps -a --format '- {{.Names}} ({{.Image}}, {{.Status}})' 2>/dev/null || true)
-    CONTAINER_COUNT=$(printf '%s' "$CONTAINERS" | grep -c . || true)
-    echo "### Containers (${CONTAINER_COUNT} total)"
-    echo ""
-    printf '%s\n' "$CONTAINERS" | head -40
-    if [ "$CONTAINER_COUNT" -gt 40 ]; then
-      echo "- … and $((CONTAINER_COUNT - 40)) more (list truncated; use \`docker ps -a\` for all)"
-    fi
-    echo ""
-    echo "_Snapshot from container start: names, images and status only. Use \`docker ps -a\`, \`docker inspect <name>\` and \`logs <name>\` for current state and details._"
-    echo ""
+    list_containers
 
     if [ -n "$SCAN" ]; then
       # ── VMs ────────────────────────────────────────────────────────────────
@@ -222,8 +253,7 @@ csv()   { get "$1" | sed 's/,$//; s/,/, /g'; }
           echo "- ${vm_name}${vm_state:+ (${vm_state})}"
         done <<< "$VMS"
         echo ""
-        echo "Commands: \`host virsh list --all\`, \`host virsh dominfo <vm>\`"
-        echo ""
+        cmds "\`host virsh list --all\`, \`host virsh dominfo <vm>\`"
       fi
 
       # ── Plugins ────────────────────────────────────────────────────────────
@@ -245,18 +275,25 @@ csv()   { get "$1" | sed 's/,$//; s/,/, /g'; }
         SCHEDULE="${USERSCRIPTS_SCHEDULE:-/host/boot/config/plugins/user.scripts/schedule.json}"
         schedule_for() {
           [ -r "$SCHEDULE" ] || return 0
-          # A disabled script keeps its old cron line in schedule.json; show only "disabled".
+          # Only "custom" uses the cron line: disabled, daily, hourly and the
+          # others keep a stale one in schedule.json from earlier edits.
           jq -r --arg f "$1" '
             to_entries[] | select(.key | contains("/scripts/" + $f + "/"))
             | .value
-            | if .frequency == "disabled" then "disabled"
-              else (.frequency // "") + (if (.custom // "") != "" then " " + .custom else "" end) end
+            | if .frequency == "custom" and (.custom // "") != "" then "custom " + .custom
+              else (.frequency // "") end
           ' "$SCHEDULE" 2>/dev/null | head -1
         }
         while IFS= read -r entry; do
           folder=${entry%%:*}; rest=${entry#*:}
           display=${rest%%:*}; desc=${rest#*:}
-          desc=$(printf '%s' "$desc" | sed 's/^ *//; s/ *$//')
+          # The plugin shows descriptions as HTML: <br> becomes a space, other
+          # tags go (also one cut off by the scan's 120-byte limit), as in the
+          # browser; "<" before a space or digit stays. The common entities are
+          # decoded, &amp; last.
+          desc=$(printf '%s' "$desc" | sed 's/<[bB][rR][^>]*>/ /g; s#<[a-zA-Z/!][^>]*>##g; s#<[a-zA-Z/!][^>]*$##;
+            s/&nbsp;/ /g; s/&lt;/</g; s/&gt;/>/g; s/&quot;/"/g; s/&#0*39;/'"'"'/g; s/&amp;/\&/g;
+            s/  */ /g; s/^ *//; s/ *$//')
           sched=$(schedule_for "$folder")
           line="- ${display}"
           [ -n "$desc" ] && line="${line} — ${desc}"
@@ -268,6 +305,7 @@ csv()   { get "$1" | sed 's/,$//; s/,/, /g'; }
         echo ""
       fi
 
+      # ── Network ────────────────────────────────────────────────────────────
       # Only the host's own interfaces: drop per-container (veth), per-VM
       # (vnet), macvlan shim, Docker (docker0, br-<id>) and libvirt (virbr)
       # bridges and the tunl0 kernel stub. "name state address".
@@ -278,18 +316,32 @@ csv()   { get "$1" | sed 's/,$//; s/,/, /g'; }
         echo ""
         echo "$NETWORK" | awk '{print "- " $0}'
         echo ""
-        echo "Docker and libvirt networks are not listed; use \`docker network ls\` and \`host virsh net-list\`."
+        if [ "$DOCKER_MODE" = full ]; then
+          echo "Docker and libvirt networks are not listed; use \`docker network ls\` and \`host virsh net-list\`."
+        else
+          echo "Docker and libvirt networks are not listed (the proxy refuses \`docker network ls\`)."
+        fi
         echo ""
       fi
     fi
 
   else
-    echo "**No Docker socket mounted.** Cannot manage containers or scan the host."
-    echo "Add a Path mount for \`/var/run/docker.sock\` in the Docker template."
+    echo "**No Docker access.** Cannot see containers or scan the host."
+    echo "Expected: the gemini-unraid-manager-guardian container running, and its directory mounted at \`$GUARDIAN_DIR\` (see the template). Tell the user to check the guardian in the Docker tab."
+    if [[ "${DOCKER_HOST:-}" == unix://* ]]; then
+      echo ""
+      echo "_This was the state when this file was written. If the guardian starts later (at boot it may start after this container), this section is rewritten as soon as it is reachable. Before telling the user Docker is unavailable, run \`docker ps\`: if it works, the guardian is up; use \`host-status\` for the host._"
+    fi
     echo ""
   fi
 
   # ── Mount analysis ──────────────────────────────────────────────────────────
+  # Every bind mount the user added in the template is listed, whatever the
+  # container path is called. System mounts and the container's own data
+  # paths are left out. A path is read-only if either the bind itself or the
+  # underlying filesystem is (per-mount options vs. superblock options in
+  # mountinfo). Mount points come octal-escaped from the kernel ("\040" for a
+  # space) and are decoded for display. Works with mawk.
   MOUNTINFO="${MOUNTINFO:-/proc/self/mountinfo}"
   RO_RE='(^|,)ro(,|$)'
   # "read-only" / "read-write" for one mount point (last entry wins), empty if not mounted.
@@ -310,10 +362,11 @@ csv()   { get "$1" | sed 's/,$//; s/,/, /g'; }
   # One "escaped-path mode" line per user mount. An over-mounted path keeps its
   # last entry; submounts of a listed path (Docker binds recursively) are folded in.
   user_mounts() {
-    awk -v ro="$RO_RE" '{
+    awk -v ro="$RO_RE" -v guardian="$GUARDIAN_DIR" -v proxydir="$PROXY_DIR" '{
       mp = $5
       if (mp == "/" || mp ~ "^/(proc|sys|dev)(/|$)" || mp ~ "^/etc/(hosts|hostname|resolv\\.conf)$" ||
-          mp == "/root" || mp ~ "^/root/" || mp == "/workspace" || mp ~ "docker\\.sock$") next
+          mp == "/root" || mp ~ "^/root/" || mp == "/workspace" || mp ~ "docker\\.sock$" ||
+          mp == guardian || mp == proxydir) next
       print mp, (($6 ~ ro || $NF ~ ro) ? "read-only" : "read-write")
     }' "$MOUNTINFO" 2>/dev/null | tac | awk '!seen[$1]++' | LC_ALL=C sort \
       | awk '{ if (keep != "" && index($1, keep "/") == 1) next; keep = $1; print }'
@@ -340,7 +393,8 @@ csv()   { get "$1" | sed 's/,$//; s/,/, /g'; }
   fi
   echo "If the user wants you to work with one, do not guess at its contents. Tell them how to add it:"
   echo "Docker tab → this container → Edit → *Add another Path* → Host path \`/mnt/user/<share>\`,"
-  echo "Container path \`/<share>\` (any name outside \`/root\`), Access Mode read-only unless you must change files → Apply."
+  echo "Container path \`/<share>\` (any name outside \`/root\`), Access Mode read-only unless you must change files → Apply"
+  echo "(or add \`- /mnt/user/<share>:/<share>:ro\` under \`volumes:\` in \`compose.yaml\` and run Compose Up)."
   echo "The container restarts and the path shows up in this table."
 
   # ── Boot access ────────────────────────────────────────────────────────────
@@ -352,6 +406,9 @@ csv()   { get "$1" | sed 's/,$//; s/,/, /g'; }
   esac
 
   # ── Network mode ───────────────────────────────────────────────────────────
+  # Host networking means this container shares the host's network namespace;
+  # compare namespace identities instead of guessing from interface names
+  # (Unraid uses eth0, bond0 or br0 on the host depending on its settings).
   echo ""
   echo "### Network Mode"
   echo ""
@@ -375,6 +432,12 @@ csv()   { get "$1" | sed 's/,$//; s/,/, /g'; }
 } >> "$DEST"
 
 # ── Append user's custom section (or create an empty one) ────────────────────
+# Read only now, after the scan: the file may have been edited meanwhile
+# (a refresh runs while the agent works).
+CUSTOM_SECTION=""
+if [ -f "$DEST_FINAL" ] && grep -q "^$MARKER_CUSTOM" "$DEST_FINAL"; then
+  CUSTOM_SECTION=$(sed -n "/^$MARKER_CUSTOM/,\$p" "$DEST_FINAL")
+fi
 echo "" >> "$DEST"
 if [ -n "$CUSTOM_SECTION" ]; then
   echo "$CUSTOM_SECTION" >> "$DEST"
@@ -388,4 +451,9 @@ They will be preserved when the container restarts.
 EOF
 fi
 
-echo "GEMINI.md generated at $DEST"
+# A symlink or a bind-mounted file cannot be replaced by a rename; write
+# through it instead.
+if [ -L "$DEST_FINAL" ] || ! mv -f "$DEST" "$DEST_FINAL" 2>/dev/null; then
+  cat "$DEST" > "$DEST_FINAL"
+fi
+echo "GEMINI.md generated at $DEST_FINAL"

@@ -115,8 +115,48 @@ if [ -d /root/.ssh ]; then
   chmod 600 /root/.ssh/config /root/.ssh/known_hosts 2>/dev/null || true
 fi
 
+# ── Docker access ────────────────────────────────────────────────────────────
+# New installs mount the guardian's directory, not the raw socket. Mounting it
+# is enough: DOCKER_HOST follows from it (an existing install switches by
+# swapping the socket path for the guardian path). The guardian may start after
+# this container, so wait for its socket a while.
+GUARDIAN_DIR="${GUARDIAN_DIR:-/run/guardian}"
+HOST_WAS="${DOCKER_HOST:-}"
+# shellcheck source=docker-env
+. /usr/local/bin/docker-env
+DOCKER_MODE=$(docker-mode)
+case "${DOCKER_HOST:-}" in
+  unix://*)
+    if [ "$DOCKER_MODE" = none ]; then
+      echo "Waiting up to 60 s for the guardian's Docker socket ${DOCKER_HOST#unix://} ..."
+      for _ in $(seq 60); do
+        sleep 1
+        DOCKER_MODE=$(docker-mode)
+        [ "$DOCKER_MODE" = none ] || break
+      done
+    fi ;;
+esac
+case "$DOCKER_MODE" in
+  proxy) echo "Docker: through the guardian's filter (${DOCKER_HOST#unix://}). host commands are unavailable." ;;
+  full)
+    echo "Docker: raw socket mounted. This container is root-equivalent on the host."
+    if [ ! -d "$GUARDIAN_DIR" ]; then
+      echo "Tip: a safer mode keeps the socket in a separate guardian container (list, logs, start/stop and a host overview, not root):"
+      echo "     https://github.com/bentrop/gemini-unraid-manager#switching-to-the-guardian"
+    fi
+    # docker-env has switched a DOCKER_HOST on the guardian to the raw socket.
+    if [ -n "$HOST_WAS" ] && [ "$HOST_WAS" != "$DOCKER_HOST" ]; then
+      echo "Warning: DOCKER_HOST was set ($HOST_WAS), but with the raw socket mounted the guardian is no boundary; using the raw socket. Remove the variable from the template."
+    fi
+    ;;
+  *) echo "Warning: no Docker access. Is the gemini-unraid-manager-guardian container running?" ;;
+esac
+
 # ── Make sure the host helper image is available ─────────────────────────────
-if [ -S /var/run/docker.sock ]; then
+# `host` (and the scan below) start a tiny helper container; pull it now so
+# the first host command does not stall or fail on a cold cache. Only with the
+# raw socket: the proxy refuses pulls and container creation.
+if [ "$DOCKER_MODE" = full ]; then
   if ! docker image inspect "$HOST_HELPER_IMAGE" >/dev/null 2>&1; then
     timeout 60 docker pull -q "$HOST_HELPER_IMAGE" >/dev/null 2>&1 \
       || echo "Warning: could not pull $HOST_HELPER_IMAGE within 60 s — the first host command will pull it instead."
@@ -125,6 +165,22 @@ fi
 
 # ── Generate / refresh GEMINI.md ─────────────────────────────────────────────
 /usr/local/bin/generate-gemini-md.sh
+
+# The guardian may come up later (boot order, a restart). Then rewrite
+# GEMINI.md once it is reachable, so it does not keep saying "no Docker
+# access". Checking for a socket file in RAM every 5 s costs nothing and
+# touches no disk.
+if [ "$DOCKER_MODE" = none ]; then
+  case "${DOCKER_HOST:-}" in
+    unix://*)
+      ( while [ "$(docker-mode)" = none ]; do sleep 5; done
+        if /usr/local/bin/generate-gemini-md.sh >/dev/null; then
+          echo "Docker: the guardian is reachable now; GEMINI.md refreshed."
+        else
+          echo "Docker: the guardian is reachable now, but GEMINI.md could not be refreshed."
+        fi ) & ;;
+  esac
+fi
 
 # ── Build CLI-specific launch arguments ──────────────────────────────────────
 ARGS=()

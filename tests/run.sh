@@ -3,10 +3,17 @@
 # gemini-login, and gemini-settings-merge without Docker or Unraid.
 # A fake `docker` on PATH answers the host scan and `docker ps`.
 set -euo pipefail
+# A DOCKER_HOST from the calling shell would switch the scripts to proxy mode.
+unset DOCKER_HOST
+# A GEMINI_LANG from the calling shell would add a Language section.
+unset GEMINI_LANG
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+for cmd in socat flock perl python3 tmux jq; do
+  command -v "$cmd" >/dev/null || { echo "tests/run.sh needs $cmd" >&2; exit 1; }
+done
 TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
+trap 'stop_scan_server 2>/dev/null || true; rm -rf "$TMP"' EXIT
 
 FAIL=0
 pass() { echo "  ok   $1"; }
@@ -17,8 +24,9 @@ expect_not_contains() { if grep -qF -- "$2" "$1"; then fail "unexpected: $2"; el
 # ── Fixtures ─────────────────────────────────────────────────────────────────
 mkdir -p "$TMP/bin" "$TMP/share"
 cp -r "$ROOT/gemini-md" "$TMP/share/"
-cp "$ROOT/host" "$TMP/bin/host"
-chmod +x "$TMP/bin/host"
+cp "$ROOT/host-scan.sh" "$TMP/share/"
+cp "$ROOT/host" "$ROOT/docker-mode" "$ROOT/docker-env" "$TMP/bin/"
+chmod +x "$TMP/bin/host" "$TMP/bin/docker-mode"
 
 cat > "$TMP/bin/docker" <<'EOF'
 #!/bin/bash
@@ -53,6 +61,11 @@ python3 -I - "$TMP/docker.sock" <<'EOF'
 import socket, sys
 socket.socket(socket.AF_UNIX).bind(sys.argv[1])
 EOF
+# The socket proxy's endpoint, for proxy mode.
+python3 -I - "$TMP/proxy.sock" <<'EOF'
+import socket, sys
+socket.socket(socket.AF_UNIX).bind(sys.argv[1])
+EOF
 
 OWN_NETNS=$(readlink /proc/self/ns/net 2>/dev/null || echo "net:[99999]")
 
@@ -75,7 +88,7 @@ write_scan() {
 ::POOLS::cache,nvme,
 ::VMS::win11:shut off|Home Assistant:running|
 ::PLUGINS::dynamix.system.temp,unassigned.devices,
-::USERSCRIPTS::zfs-snapshot:ZFS Snapshot:Daily snapshots of tank/media|cleanup-tmp:cleanup-tmp:|lock dataset:Lock Dataset:|
+::USERSCRIPTS::zfs-snapshot:ZFS Snapshot:Daily snapshots of tank/media|cleanup-tmp:cleanup-tmp:|lock dataset:Lock Dataset:|plex-codec:plex codec:Fix codecs<br>(see https://example.org/a)<b>!</b> Tom &amp; Jerry|cut-desc:cut desc:Long text <a href="https://exa|empty-custom:empty custom:|lt-text:lt text:Warn if size < 5GB &lt;x&gt; &quot;q&quot; it&#039;s it&#39;s<BR/>end|
 ::NETWORK::eth0 UP 192.168.1.10/24,bond0 UP ,br0 UP 192.168.1.10/24,tunl0@NONE DOWN ,docker0 DOWN 172.17.0.1/16,br-79c60d7ee5a9 UP 172.18.0.1/16,virbr0 DOWN 192.168.122.1/24,veth1a2b3c UP fe80::1/64,vnet0 UNKNOWN fe80::2/64,shim-br0@br0 UP 192.168.1.10/24,tailscale1 UNKNOWN 100.110.244.19/32,
 EOF
 }
@@ -84,7 +97,9 @@ EOF
 cat > "$TMP/schedule.json" <<'EOF'
 {
   "/boot/config/plugins/user.scripts/scripts/zfs-snapshot/script": { "frequency": "custom", "custom": "0 3 * * *", "id": "1" },
-  "/boot/config/plugins/user.scripts/scripts/cleanup-tmp/script": { "frequency": "disabled", "custom": "0 4 * * *", "id": "2" }
+  "/boot/config/plugins/user.scripts/scripts/cleanup-tmp/script": { "frequency": "disabled", "custom": "0 4 * * *", "id": "2" },
+  "/boot/config/plugins/user.scripts/scripts/plex-codec/script": { "frequency": "daily", "custom": "0 4 * * *", "id": "3" },
+  "/boot/config/plugins/user.scripts/scripts/empty-custom/script": { "frequency": "custom", "custom": "", "id": "4" }
 }
 EOF
 
@@ -122,6 +137,28 @@ run_generator() {
   bash "$ROOT/generate-gemini-md.sh" >/dev/null
 }
 
+# The guardian's scan service as `guardian` runs it: socat, one guardian-scan
+# per connection. start_scan_server <socket dir> [VAR=value …] (environment
+# for guardian-scan; HOST_SCAN_ENTER=env runs the scan script locally).
+SCAN_SERVER_PID=""
+stop_scan_server() {
+  if [ -n "$SCAN_SERVER_PID" ]; then
+    kill "$SCAN_SERVER_PID" 2>/dev/null || true
+    wait "$SCAN_SERVER_PID" 2>/dev/null || true
+  fi
+  SCAN_SERVER_PID=""
+}
+start_scan_server() {
+  local dir=$1 _; shift
+  stop_scan_server
+  mkdir -p "$dir"
+  env "$@" socat -t 150 "UNIX-LISTEN:$dir/scan.sock,fork,max-children=8,mode=0600,unlink-early" "EXEC:$ROOT/guardian-scan" 2>/dev/null &
+  SCAN_SERVER_PID=$!
+  for _ in $(seq 50); do [ -S "$dir/scan.sock" ] && return 0; sleep 0.1; done
+  fail "scan server did not start"
+}
+printf '#!/bin/sh\ncat "%s/scan.txt"\n' "$TMP" > "$TMP/gen-scan-script"
+
 # ── Scanner: full scan, host networking ──────────────────────────────────────
 echo "scanner: full scan in host network mode"
 rm -f "$TMP/GEMINI.md"
@@ -135,6 +172,11 @@ expect_contains "$TMP/GEMINI.md" "Encrypted datasets: nvme/secrets"
 expect_contains "$TMP/GEMINI.md" "**Unraid array:** STARTED (mdNumDisks=5)"
 expect_contains "$TMP/GEMINI.md" "cache, nvme"
 expect_contains "$TMP/GEMINI.md" "**Shares:** appdata, media"
+expect_contains "$TMP/GEMINI.md" "### Asking for permission"
+expect_not_contains "$TMP/GEMINI.md" "## Language"
+GEMINI_LANG=German run_generator
+expect_contains "$TMP/GEMINI.md" "Respond in German, and write your permission explanations in it too."
+run_generator
 expect_contains "$TMP/GEMINI.md" "- win11 (shut off)"
 expect_contains "$TMP/GEMINI.md" "- Home Assistant (running)"
 expect_contains "$TMP/GEMINI.md" "Label: 'cache2'  uuid: 1111-2222"
@@ -144,6 +186,15 @@ expect_not_contains "$TMP/GEMINI.md" "/dev/sdc1"
 expect_contains "$TMP/GEMINI.md" "- unassigned.devices"
 expect_contains "$TMP/GEMINI.md" "- ZFS Snapshot — Daily snapshots of tank/media [custom 0 3 * * *]"
 expect_contains "$TMP/GEMINI.md" "- cleanup-tmp [disabled]"
+# User Scripts shows descriptions as HTML: tags go, entities are decoded, and
+# only "custom" shows the cron line (other frequencies keep a stale one).
+expect_contains "$TMP/GEMINI.md" "- plex codec — Fix codecs (see https://example.org/a)! Tom & Jerry [daily]"
+expect_not_contains "$TMP/GEMINI.md" "<br>"
+expect_not_contains "$TMP/GEMINI.md" "[daily 0 4"
+expect_contains "$TMP/GEMINI.md" "- cut desc — Long text"
+expect_not_contains "$TMP/GEMINI.md" "<a href"
+expect_contains "$TMP/GEMINI.md" "- empty custom [custom]"
+expect_contains "$TMP/GEMINI.md" "- lt text — Warn if size < 5GB <x> \"q\" it's it's end"
 expect_not_contains "$TMP/GEMINI.md" "[disabled 0 4"
 expect_contains "$TMP/GEMINI.md" "- Lock Dataset"
 expect_not_contains "$TMP/GEMINI.md" "- Lock Dataset —"
@@ -217,12 +268,73 @@ expect_not_contains "$TMP/GEMINI.md" "Unraid unknown"
 echo "scanner: no docker socket"
 rm -f "$TMP/GEMINI.md"
 DOCKER_SOCK_OVERRIDE="$TMP/does-not-exist" run_generator
-expect_contains "$TMP/GEMINI.md" "No Docker socket mounted"
+expect_contains "$TMP/GEMINI.md" "No Docker access"
 expect_contains "$TMP/GEMINI.md" "Host shares that are not in this table"
 expect_not_contains "$TMP/GEMINI.md" "under **Shares** above"
 expect_not_contains "$TMP/GEMINI.md" "and the Docker socket"
 expect_contains "$TMP/GEMINI.md" "| \`/photos\` | read-write |"
 expect_contains "$TMP/GEMINI.md" "## Custom"
+expect_not_contains "$TMP/GEMINI.md" "rewritten as soon as it is reachable"
+if [ -z "$(find "$TMP" -maxdepth 1 -name 'GEMINI.md.tmp.*')" ]; then pass "written in place atomically, no temp file left"; else fail "temp file left"; fi
+mv "$TMP/GEMINI.md" "$TMP/real-gemini.md"; ln -s "$TMP/real-gemini.md" "$TMP/GEMINI.md"
+DOCKER_SOCK_OVERRIDE="$TMP/does-not-exist" run_generator
+if [ -L "$TMP/GEMINI.md" ] && grep -q "No Docker access" "$TMP/real-gemini.md"; then pass "symlinked GEMINI.md written through"; else fail "symlinked GEMINI.md replaced"; fi
+rm -f "$TMP/GEMINI.md"; mv "$TMP/real-gemini.md" "$TMP/GEMINI.md"
+DOCKER_SOCK_OVERRIDE="$TMP/does-not-exist" DOCKER_HOST="unix://$TMP/no-guardian/docker.sock" GUARDIAN_DIR="$TMP/no-guardian" HOST_SCAN_START_WAIT=1 run_generator
+expect_contains "$TMP/GEMINI.md" "No Docker access"
+expect_contains "$TMP/GEMINI.md" "rewritten as soon as it is reachable"
+
+# ── Scanner: behind the guardian ─────────────────────────────────────────────
+echo "scanner: behind the guardian"
+rm -f "$TMP/GEMINI.md"
+write_scan "net:[1]"
+behind_guardian() { DOCKER_SOCK_OVERRIDE="$TMP/does-not-exist" DOCKER_HOST="unix://$TMP/proxy.sock" HOST_SCAN_START_WAIT=1 run_generator; }
+GUARDIAN_DIR="$TMP/no-guardian" behind_guardian
+expect_contains "$TMP/GEMINI.md" "Docker Access (through the socket proxy)"
+expect_contains "$TMP/GEMINI.md" "- plex (plexinc/pms-docker, Up 3 days)"
+expect_contains "$TMP/GEMINI.md" "### Containers (2 total)"
+expect_not_contains "$TMP/GEMINI.md" "Host scan failed"
+expect_contains "$TMP/GEMINI.md" "No host scan: the guardian did not answer"
+expect_not_contains "$TMP/GEMINI.md" "Unraid 7.0.1"
+expect_not_contains "$TMP/GEMINI.md" "Docker socket is mounted"
+expect_not_contains "$TMP/GEMINI.md" "No Docker access"
+expect_contains "$TMP/GEMINI.md" "## Custom"
+expect_not_contains "$TMP/GEMINI.md" "docker inspect <name>"
+
+echo "scanner: behind the guardian, with its scan"
+rm -f "$TMP/GEMINI.md"
+GS="$TMP/gen-guardian"; GC="$TMP/gen-guardian-cache"; mkdir -p "$GC"
+{ echo "::SCAN_AT::$(date -d '2026-12-01 10:20' +%s)"; cat "$TMP/scan.txt"; } > "$GC/scan.txt"
+start_scan_server "$GS" HOST_SCAN_CACHE="$GC" HOST_SCAN_SCRIPT="$TMP/gen-scan-script" HOST_SCAN_ENTER=env
+GUARDIAN_DIR="$GS" behind_guardian
+expect_contains "$TMP/GEMINI.md" "Unraid 7.0.1"
+expect_contains "$TMP/GEMINI.md" "tank 10.9T 4.2T 6.7T ONLINE"
+expect_contains "$TMP/GEMINI.md" "### Virtual Machines"
+expect_contains "$TMP/GEMINI.md" "scanned at $(date '+%Y-%m-%d') "
+expect_contains "$TMP/GEMINI.md" "by the guardian"
+expect_not_contains "$TMP/GEMINI.md" "scanned at 2026-12-01 10:20"
+expect_contains "$TMP/GEMINI.md" "run \`host-status\`"
+expect_not_contains "$TMP/GEMINI.md" "Commands: \`host "
+expect_not_contains "$TMP/GEMINI.md" "No host scan"
+expect_contains "$TMP/GEMINI.md" "Running in **bridge**"
+expect_contains "$TMP/GEMINI.md" "the proxy refuses \`docker network ls\`"
+printf '%s\n' "990 30 0:90 / /run/guardian ro,relatime - tmpfs tmpfs ro" >> "$TMP/mountinfo"
+GUARDIAN_DIR=/run/guardian behind_guardian
+expect_not_contains "$TMP/GEMINI.md" "| \`/run/guardian\` |"
+sed -i '$d' "$TMP/mountinfo"
+{ echo "::SCAN_AT::$(date +%s)"; cat "$TMP/scan.txt"; head -c 300000 /dev/zero | tr '\0' 'x'; echo; } > "$GC/scan.txt"
+GUARDIAN_DIR="$GS" behind_guardian
+expect_contains "$TMP/GEMINI.md" "Unraid 7.0.1"
+rm -f "$GC/scan.txt"
+GUARDIAN_DIR="$GS" behind_guardian
+expect_contains "$TMP/GEMINI.md" "Unraid 7.0.1"
+if grep -q '^::HOSTNAME::tower' "$GC/scan.txt" 2>/dev/null; then pass "no scan yet: the guardian scanned"; else fail "no scan yet: nothing scanned"; fi
+rm -f "$GC/scan.txt"
+start_scan_server "$GS" HOST_SCAN_CACHE="$GC" HOST_SCAN_SCRIPT="$TMP/gen-scan-script" HOST_SCAN_ENTER=false
+GUARDIAN_DIR="$GS" behind_guardian
+expect_contains "$TMP/GEMINI.md" "No host scan"
+expect_not_contains "$TMP/GEMINI.md" "SCAN_ERROR"
+stop_scan_server
 
 # ── Scanner: unreadable mountinfo must not truncate the file ─────────────────
 echo "scanner: unreadable mountinfo"
@@ -234,6 +346,79 @@ expect_contains "$TMP/GEMINI.md" "Nothing from the host is mounted"
 expect_contains "$TMP/GEMINI.md" "Boot Configuration (not mounted)"
 expect_contains "$TMP/GEMINI.md" "### Network Mode"
 expect_contains "$TMP/GEMINI.md" "## Custom"
+
+# ── host-scan.sh itself ──────────────────────────────────────────────────────
+echo "host-scan.sh"
+SR="$TMP/scanroot"; mkdir -p "$SR/var/local/emhttp" "$SR/boot/config/shares" "$TMP/scanbin"
+printf '#!/bin/sh\necho "$*" >> "%s/btrfs-calls"\necho "Label: none  uuid: 1"\n' "$TMP" > "$TMP/scanbin/btrfs"
+chmod +x "$TMP/scanbin/btrfs"
+printf '["appdata"]\nname="appdata"\n["my media"]\nname="my media"\n' > "$SR/var/local/emhttp/shares.ini"
+: > "$SR/boot/config/shares/from-flash.cfg"
+scan() { SCAN_ROOT="$SR" PATH="$TMP/scanbin:$PATH" sh "$ROOT/host-scan.sh" 2>/dev/null; }
+out=$(scan)
+case "$out" in *"::SHARES::appdata,my media,"*) pass "shares from emhttp state" ;; *) fail "shares: $(printf '%s' "$out" | grep SHARES)" ;; esac
+if [ "$(cat "$TMP/btrfs-calls")" = "filesystem show" ]; then pass "btrfs: every filesystem, mounted or not"; else fail "btrfs called as: $(cat "$TMP/btrfs-calls")"; fi
+rm "$SR/var/local/emhttp/shares.ini"
+case "$(scan)" in *"::SHARES::from-flash,"*) pass "shares from the flash configs as fallback" ;; *) fail "shares fallback" ;; esac
+printf '#!/bin/sh\nprintf "sda disk\\nsdb disk\\nsdc disk\\nsdd disk\\nnvme0n1 disk\\nzd16 disk\\nloop0 loop\\nsr0 rom\\n"\n' > "$TMP/scanbin/lsblk"
+for d in sda sdb sdc sdd nvme0n1; do mkdir -p "$SR/sys/block/$d/device"; done
+cat > "$TMP/scanbin/smartctl" <<EOF
+#!/bin/sh
+echo "\$*" >> "$TMP/smartctl-calls"
+case "\$*" in
+  *sda) echo "/dev/sda: Unknown USB bridge"; exit 1 ;;
+  *sdb) cat <<'OUT'
+Device Model:     WDC WD80EFAX-68KNBN0
+SMART overall-health self-assessment test result: PASSED
+ID# ATTRIBUTE_NAME          FLAG     VALUE WORST THRESH TYPE      UPDATED  WHEN_FAILED RAW_VALUE
+  5 Reallocated_Sector_Ct   0x0033   100   100   005    Pre-fail  Always       -       0
+  9 Power_On_Hours          0x0032   095   095   000    Old_age   Always       -       38211
+194 Temperature_Celsius     0x0002   171   171   000    Old_age   Always       -       35 (Min/Max 20/45)
+197 Current_Pending_Sector  0x0022   100   100   000    Old_age   Always       -       8
+199 UDMA_CRC_Error_Count    0x000a   200   200   000    Old_age   Always       -       0
+OUT
+  ;;
+  *sdc) sleep 1; printf 'Device Model:     ST4000\nSMART overall-health self-assessment test result: PASSED\n' ;;
+  *sdd) printf 'Product:              ST4000NM\nSMART Health Status: HARDWARE IMPENDING FAILURE GENERAL HARD DRIVE FAILURE [asc=5d, ascq=10]\n' ;;
+  *nvme0n1) cat <<'OUT'
+Model Number:                       Samsung SSD 980 PRO 2TB
+SMART overall-health self-assessment test result: FAILED!
+Critical Warning:                   0x04
+Temperature:                        41 Celsius
+Percentage Used:                    3%
+Power On Hours:                     12,345
+Media and Data Integrity Errors:    0
+OUT
+  ;;
+esac
+EOF
+chmod +x "$TMP/scanbin/smartctl" "$TMP/scanbin/lsblk"
+smart=$(scan | sed -n 's/^::SMART:://p')
+case "$smart" in *"sdb:WDC WD80EFAX-68KNBN0:PASSED:realloc=0 pending=8 crc=0 temp=35 hours=38211|"*) pass "SMART: ATA counters" ;; *) fail "SMART ATA: $smart" ;; esac
+case "$smart" in *"nvme0n1:Samsung SSD 980 PRO 2TB:FAILED!:crit_warn=0x04 temp=41 hours=12345 used=3% media_err=0|"*|*"nvme0n1:Samsung SSD 980 PRO 2TB:FAILED!:crit_warn=0x04 temp=41 used=3% hours=12345 media_err=0|"*) pass "SMART: NVMe counters" ;; *) fail "SMART NVMe: $smart" ;; esac
+case "$smart" in *"sdc:ST4000:PASSED:|"*) pass "SMART: a slow (spinning up) disk is read too" ;; *) fail "SMART slow disk: $smart" ;; esac
+case "$smart" in *"sda:unavailable|"*) pass "SMART: device without SMART marked" ;; *) fail "SMART unavailable: $smart" ;; esac
+case "$smart" in *loop0*|*sr0*) fail "SMART: loop/optical listed" ;; *) pass "SMART: disks only" ;; esac
+if [ "$(grep -c . "$TMP/smartctl-calls")" = 5 ]; then pass "smartctl once per physical disk"; else fail "smartctl calls: $(cat "$TMP/smartctl-calls")"; fi
+case "$smart" in *zd16*) fail "SMART: zvol listed" ;; *) pass "SMART: no zvols" ;; esac
+case "$smart" in *"sdd:ST4000NM:HARDWARE IMPENDING FAILURE GENERAL HARD DRIVE FAILURE [asc=5d, ascq=10]:|"*) pass "SMART: SAS health status in full" ;; *) fail "SMART SAS: $smart" ;; esac
+printf '::SCAN_AT::%s\n::HOSTNAME::tower\n::SMART::%s\n' "$(date +%s)" "$smart" > "$TMP/smart-scan"
+mkdir -p "$TMP/smartbin"
+printf '#!/bin/sh\ncat "%s"\n' "$TMP/smart-scan" > "$TMP/smartbin/host"; chmod +x "$TMP/smartbin/host"
+out=$(env -u DOCKER_HOST DOCKER_SOCK="$TMP/docker.sock" GEMINI_MD_SHARE="$TMP/share" PATH="$TMP/smartbin:$PATH" bash "$ROOT/host-status" 2>&1)
+case "$out" in *"sda: unavailable"*"sdb: WDC WD80EFAX-68KNBN0, PASSED, realloc=0 pending=8"*) pass "host-status: SMART per disk" ;; *) fail "host-status SMART: $out" ;; esac
+write_scan "net:[1]"
+echo "::SMART::sdb:WDC WD80:PASSED:realloc=0|nvme0n1:Samsung 980:FAILED!:crit_warn=0x04|sda:unavailable|sde:Foo:unknown:|" >> "$TMP/scan.txt"
+rm -f "$TMP/GEMINI.md"; run_generator
+expect_contains "$TMP/GEMINI.md" "**SMART warnings:** nvme0n1 (Samsung 980: FAILED!)"
+expect_not_contains "$TMP/GEMINI.md" "sde (Foo"
+expect_not_contains "$TMP/GEMINI.md" "sdb (WDC"
+write_scan "net:[1]"
+if grep -v '^ *#' "$ROOT/host-scan.sh" | grep -q '/mnt/user'; then
+  fail "host-scan.sh touches /mnt/user"
+else
+  pass "host-scan.sh does not touch /mnt/user"
+fi
 
 # ── Guard hook ───────────────────────────────────────────────────────────────
 echo "guard: blocked commands"
@@ -485,14 +670,153 @@ if [ "$(MOUNTINFO="$TMP/mountinfo-noboot" bash "$ROOT/boot-mode")" = none ]; the
 if [ "$(MOUNTINFO="$TMP/no-such-file" bash "$ROOT/boot-mode")" = unknown ]; then pass "boot-mode: unknown"; else fail "boot-mode unknown"; fi
 
 # host: an inherited MOUNTINFO must not skip the read-only remount.
-mkdir -p "$TMP/hostbin"; cp "$ROOT/host" "$ROOT/boot-mode" "$TMP/hostbin/"
+mkdir -p "$TMP/hostbin"; cp "$ROOT/host" "$ROOT/boot-mode" "$ROOT/docker-mode" "$ROOT/docker-env" "$TMP/hostbin/"
 cat > "$TMP/hostbin/docker" <<'FAKE'
 #!/bin/sh
 echo "$@"
 FAKE
 chmod +x "$TMP/hostbin/docker"
-out=$(MOUNTINFO="$TMP/mountinfo-boot-rw" PATH="$TMP/hostbin:$PATH" bash "$TMP/hostbin/host" true)
+out=$(DOCKER_SOCK="$TMP/docker.sock" MOUNTINFO="$TMP/mountinfo-boot-rw" PATH="$TMP/hostbin:$PATH" bash "$TMP/hostbin/host" true)
 case "$out" in *"remount,bind,ro /boot"*) pass "host: ignores inherited MOUNTINFO" ;; *) fail "host: MOUNTINFO skipped the remount: $out" ;; esac
+
+echo "docker-mode and host behind the proxy"
+dm() { env -u DOCKER_HOST "$@" bash "$ROOT/docker-mode"; }
+if [ "$(dm DOCKER_SOCK="$TMP/docker.sock")" = full ]; then pass "docker-mode: full"; else fail "docker-mode full"; fi
+if [ "$(dm DOCKER_SOCK="$TMP/nope" DOCKER_HOST="unix://$TMP/proxy.sock")" = proxy ]; then pass "docker-mode: proxy"; else fail "docker-mode proxy"; fi
+if [ "$(dm DOCKER_SOCK="$TMP/nope" DOCKER_HOST="unix://$TMP/nope.sock")" = none ]; then pass "docker-mode: proxy socket missing"; else fail "docker-mode missing proxy socket"; fi
+if [ "$(dm DOCKER_SOCK="$TMP/nope" DOCKER_HOST="tcp://127.0.0.1:2375")" = none ]; then pass "docker-mode: tcp is not the proxy"; else fail "docker-mode tcp"; fi
+if [ "$(dm DOCKER_SOCK="$TMP/nope")" = none ]; then pass "docker-mode: none"; else fail "docker-mode none"; fi
+if [ "$(dm DOCKER_SOCK="$TMP/docker.sock" DOCKER_HOST="unix://$TMP/proxy.sock")" = full ]; then pass "docker-mode: raw socket wins"; else fail "docker-mode raw+proxy"; fi
+set +e
+out=$(DOCKER_SOCK="$TMP/nope" DOCKER_HOST="unix://$TMP/proxy.sock" PATH="$TMP/hostbin:$PATH" bash "$TMP/hostbin/host" uptime 2>&1)
+status=$?
+set -e
+if [ "$status" -eq 69 ]; then pass "host: exit 69 behind the proxy"; else fail "host: exit $status behind the proxy"; fi
+case "$out" in *"socket proxy"*) pass "host: names the proxy" ;; *) fail "host: message: $out" ;; esac
+case "$out" in *"--privileged"*) fail "host: ran docker behind the proxy" ;; *) pass "host: did not call docker" ;; esac
+mkdir -p "$TMP/hostbin2"; cp "$ROOT/host" "$ROOT/boot-mode" "$ROOT/docker-mode" "$ROOT/docker-env" "$TMP/hostbin2/"
+# shellcheck disable=SC2016 # expands in the inner shell
+printf '#!/bin/sh\necho "DOCKER_HOST=$DOCKER_HOST"\n' > "$TMP/hostbin2/docker"
+chmod +x "$TMP/hostbin2/docker"
+out=$(DOCKER_SOCK="$TMP/docker.sock" DOCKER_HOST="unix://$TMP/proxy.sock" MOUNTINFO="$TMP/mountinfo-boot-rw" PATH="$TMP/hostbin2:$PATH" bash "$TMP/hostbin2/host" true 2>&1)
+if [ "$out" = "DOCKER_HOST=unix://$TMP/docker.sock" ]; then pass "host: raw socket used even with DOCKER_HOST on the proxy"; else fail "host DOCKER_HOST: $out"; fi
+out=$(DOCKER_SOCK="$TMP/docker.sock" DOCKER_HOST="unix://$TMP/proxy.sock" PATH="$TMP/hostbin2:$PATH" bash "$ROOT/logs" plex 2>&1)
+case "$out" in *"DOCKER_HOST=unix://$TMP/docker.sock"*) pass "logs: raw socket used with the raw socket mounted" ;; *) fail "logs DOCKER_HOST: $out" ;; esac
+
+echo "docker-env"
+mkdir -p "$TMP/de/guardian"
+# shellcheck disable=SC2016 # expanded by the inner sh
+de() { env -u DOCKER_HOST "$@" sh -c '. "$1"; echo "${DOCKER_HOST:-unset}"' _ "$ROOT/docker-env"; }
+out=$(de DOCKER_SOCK="$TMP/docker.sock" DOCKER_HOST=unix:///run/guardian/docker.sock GUARDIAN_DIR="$TMP/de/guardian")
+if [ "$out" = "unix://$TMP/docker.sock" ]; then pass "raw socket wins over a DOCKER_HOST on the guardian"; else fail "raw + guardian DOCKER_HOST: $out"; fi
+out=$(de DOCKER_SOCK="$TMP/docker.sock" GUARDIAN_DIR="$TMP/de/guardian")
+if [ "$out" = unset ]; then pass "raw socket, no DOCKER_HOST: left to the CLI default"; else fail "raw only: $out"; fi
+out=$(de DOCKER_SOCK="$TMP/nope" GUARDIAN_DIR="$TMP/de/guardian")
+if [ "$out" = "unix://$TMP/de/guardian/docker.sock" ]; then pass "guardian mounted: its socket"; else fail "guardian: $out"; fi
+out=$(de DOCKER_SOCK="$TMP/nope" GUARDIAN_DIR="$TMP/de/guardian" DOCKER_HOST=tcp://10.0.0.5:2375)
+if [ "$out" = tcp://10.0.0.5:2375 ]; then pass "own DOCKER_HOST kept without raw socket"; else fail "own DOCKER_HOST: $out"; fi
+out=$(de DOCKER_SOCK="$TMP/nope" GUARDIAN_DIR="$TMP/de/none")
+if [ "$out" = unset ]; then pass "nothing mounted: unchanged"; else fail "nothing: $out"; fi
+
+echo "guardian-scan (the guardian's scan service)"
+HS="$TMP/hs"; mkdir -p "$HS/cache"
+{ echo '#!/bin/sh'; echo "cat '$TMP/scan.txt'"
+  echo "echo '::ZFS_STATUS::  pool: tank| state: DEGRADED|  sdb  FAULTED  0 0 12|errors: No known data errors|'"
+  echo "echo '::ARRAY_DETAIL::mdResyncPos=1000|rdevName.0=sdb|rdevStatus.0=DISK_OK|rdevNumErrors.0=0|rdevName.1=sdc|rdevStatus.1=DISK_DSBL|rdevNumErrors.1=7|rdevName.2=|rdevStatus.2=DISK_NP|rdevNumErrors.2=0|'"
+} > "$HS/scan-script"
+write_scan "net:[1]"
+gs() { local req=$1; shift; printf '%s\n' "$req" | env HOST_SCAN_CACHE="$HS/cache" HOST_SCAN_SCRIPT="$HS/scan-script" HOST_SCAN_ENTER=env "$@" bash "$ROOT/guardian-scan" 2>/dev/null; }
+scan_at() { sed -n 's/^::SCAN_AT:://p' "$HS/cache/scan.txt"; }
+out=$(gs fresh)
+if [[ "$out" == "::SCAN_AT::"[0-9]* ]] && grep -q '^::HOSTNAME::tower' <<< "$out" && cmp -s <(printf '%s\n' "$out") "$HS/cache/scan.txt"; then pass "fresh: scans, replies with the scan and keeps it"; else fail "fresh: $out"; fi
+first=$(scan_at)
+gs fresh >/dev/null
+if [ "$(scan_at)" = "$first" ]; then pass "fresh: a scan younger than a minute is reused"; else fail "rescanned within the interval"; fi
+sed -i "s/^::SCAN_AT::.*/::SCAN_AT::$(( first - 120 ))/" "$HS/cache/scan.txt"
+gs fresh >/dev/null
+if [ "$(scan_at)" -ge "$first" ]; then pass "fresh: an older scan is replaced"; else fail "older scan not replaced"; fi
+sed -i "s/^::SCAN_AT::.*/::SCAN_AT::$(( first - 120 ))/" "$HS/cache/scan.txt"
+gs 'rm -rf / ; please' >/dev/null
+if [ "$(scan_at)" -ge "$first" ]; then pass "the request word decides nothing"; else fail "unknown request"; fi
+cp "$HS/cache/scan.txt" "$HS/good"
+st=0; out=$(gs fresh HOST_SCAN_MIN_INTERVAL=0 HOST_SCAN_ENTER=false) || st=$?
+if [ "$st" = 1 ] && [[ "$out" == "::SCAN_ERROR::"* ]]; then pass "failed scan: SCAN_ERROR reply, exit 1"; else fail "failed scan: $st $out"; fi
+if cmp -s "$HS/good" "$HS/cache/scan.txt" && [ -z "$(find "$HS/cache" -name 'scan.[0-9]*')" ]; then pass "failed scan keeps the last one, no temp file"; else fail "failed scan damaged the cache"; fi
+sed -i "s/^::SCAN_AT::.*/::SCAN_AT::$(( $(date +%s) + 3600 ))/" "$HS/cache/scan.txt"
+gs fresh >/dev/null
+if [ "$(scan_at)" -le "$(date +%s)" ]; then pass "a scan from the future is replaced"; else fail "future scan kept"; fi
+printf '#!/bin/sh\nsleep 30\n' > "$HS/hang30"; chmod +x "$HS/hang30"
+start=$(date +%s)
+st=0; out=$(gs fresh HOST_SCAN_MIN_INTERVAL=0 HOST_SCAN_TIMEOUT=1 HOST_SCAN_ENTER="$HS/hang30") || st=$?
+if [ "$st" = 1 ] && [[ "$out" == "::SCAN_ERROR::"* ]] && [ $(( $(date +%s) - start )) -lt 10 ]; then pass "hung scan: killed after the timeout"; else fail "hung scan: $st $out"; fi
+if flock -n "$HS/cache/lock" true; then pass "hung scan: lock released"; else fail "hung scan: lock still held"; fi
+printf '#!/bin/sh\necho x >> "%s/scans"\nsleep 3\nexec "$@"\n' "$HS" > "$HS/slow3"; chmod +x "$HS/slow3"
+rm -f "$HS/cache/scan.txt" "$HS/scans"
+gs fresh HOST_SCAN_MIN_INTERVAL=2 HOST_SCAN_ENTER="$HS/slow3" > "$HS/w1" &
+sleep 0.5
+gs fresh HOST_SCAN_MIN_INTERVAL=2 HOST_SCAN_ENTER="$HS/slow3" > "$HS/w2"; wait
+if [ "$(grep -c . "$HS/scans")" = 1 ] && cmp -s "$HS/w1" "$HS/w2"; then pass "waiting request reuses the scan it waited for"; else fail "scans: $(grep -c . "$HS/scans")"; fi
+# shellcheck disable=SC2016 # expanded by the scan script
+printf '#!/bin/sh\nread -r x\necho "::STDIN::$x"\necho "::HOSTNAME::tower"\n' > "$HS/stdin-script"
+rm -f "$HS/cache/scan.txt"
+out=$(printf 'fresh\nPAYLOAD\n' | env HOST_SCAN_CACHE="$HS/cache" HOST_SCAN_SCRIPT="$HS/stdin-script" HOST_SCAN_ENTER=env bash "$ROOT/guardian-scan" 2>/dev/null)
+case "$out" in *PAYLOAD*) fail "client input reached the scan" ;; *"::HOSTNAME::tower"*) pass "client input does not reach the scan" ;; *) fail "stdin test: $out" ;; esac
+rm -f "$HS/cache/scan.txt"
+gs fresh > "$HS/r1" & gs fresh > "$HS/r2"; wait
+if [ -s "$HS/r1" ] && cmp -s "$HS/r1" "$HS/r2"; then pass "concurrent requests share one scan"; else fail "concurrent requests differ"; fi
+
+echo "host-status behind the guardian"
+GD="$HS/guardian"
+start_scan_server "$GD" HOST_SCAN_CACHE="$HS/cache" HOST_SCAN_SCRIPT="$HS/scan-script" HOST_SCAN_ENTER=env
+hstat() { env -u DOCKER_HOST DOCKER_SOCK="$TMP/nope" DOCKER_HOST="unix://$TMP/proxy.sock" GUARDIAN_DIR="$GD" "$@" bash "$ROOT/host-status" 2>&1; }
+rm -f "$HS/cache/scan.txt"
+st=0; out=$(hstat HOST_SCAN_WAIT=10) || st=$?
+if [ "$st" = 0 ] && [ -s "$HS/cache/scan.txt" ]; then pass "asks the guardian for a scan"; else fail "host-status: status $st: $out"; fi
+case "$out" in *"=== BEGIN host status: scanned "*"UNTRUSTED DATA"*"=== END host status ==="*) pass "framed as data" ;; *) fail "frame: $out" ;; esac
+case "$out" in *"System: Unraid 7.0.1 | tower"*) pass "system line" ;; *) fail "system line" ;; esac
+case "$out" in *"zpool status:"*"state: DEGRADED"*"sdb  FAULTED  0 0 12"*) pass "full zpool status" ;; *) fail "zpool status: $out" ;; esac
+case "$out" in *"slot 1: sdc DISK_DSBL, errors 7"*) pass "array slots one per line" ;; *) fail "array slots: $out" ;; esac
+case "$out" in *"slot 2:"*) fail "empty slot listed" ;; *) pass "empty slots left out" ;; esac
+case "$out" in *"mdResyncPos=1000"*) pass "parity check progress" ;; *) fail "parity: $out" ;; esac
+case "$out" in *"/dev/loop3"*) fail "loop device listed as btrfs storage" ;; *"cache2"*) pass "btrfs without loop images" ;; *) fail "btrfs: $out" ;; esac
+case "$out" in *"veth1a2b3c"*) fail "veth listed" ;; *"br0 UP 192.168.1.10/24"*) pass "network without container interfaces" ;; *) fail "network: $out" ;; esac
+sed -i "s/^::SCAN_AT::.*/::SCAN_AT::$(( $(date +%s) - 120 ))/" "$HS/cache/scan.txt"
+start_scan_server "$GD" HOST_SCAN_CACHE="$HS/cache" HOST_SCAN_SCRIPT="$HS/scan-script" HOST_SCAN_ENTER=env HOST_SCAN_MIN_INTERVAL=300
+st=0; out=$(hstat HOST_SCAN_WAIT=5) || st=$?
+if [ "$st" = 0 ] && [[ "$out" == *"(12"[0-9]" s ago)"* ]]; then pass "guardian interval: its kept scan is shown with its age"; else fail "interval 300: $st $out"; fi
+printf '::SCAN_AT::%s\n::HOSTNAME::tower\n::VMS::evil\033]0;x\007vm:running|\n' "$(date +%s)" > "$HS/cache/scan.txt"
+out=$(hstat HOST_SCAN_WAIT=5)
+if printf '%s' "$out" | LC_ALL=C grep -q $'[\x01-\x08\x0b-\x1f]'; then fail "control characters in output"; else pass "control characters stripped"; fi
+{ printf '::SCAN_AT::%s\n::HOSTNAME::tower\n' "$(date +%s)"; head -c 300000 /dev/zero | tr '\0' 'x'; echo; } > "$HS/cache/scan.txt"
+st=0; out=$(hstat HOST_SCAN_WAIT=5) || st=$?
+if [ "$st" = 0 ]; then pass "large scan accepted"; else fail "large scan: $st"; fi
+start_scan_server "$GD" HOST_SCAN_CACHE="$HS/cache" HOST_SCAN_SCRIPT="$HS/scan-script" HOST_SCAN_ENTER=false HOST_SCAN_MIN_INTERVAL=0
+st=0; out=$(hstat HOST_SCAN_WAIT=5) || st=$?
+if [ "$st" = 1 ] && [[ "$out" == *"host scan failed"* ]]; then pass "failed scan reported"; else fail "failed scan: $st $out"; fi
+printf '#!/bin/sh\nsleep 2\nexec "$@"\n' > "$HS/slow"; chmod +x "$HS/slow"
+start_scan_server "$GD" HOST_SCAN_CACHE="$HS/cache-slow" HOST_SCAN_SCRIPT="$HS/scan-script" HOST_SCAN_ENTER="$HS/slow"
+st=0; out=$(hstat HOST_SCAN_WAIT=10) || st=$?
+if [ "$st" = 0 ] && [[ "$out" == *"System: Unraid 7.0.1"* ]]; then pass "slow scan (2 s) arrives"; else fail "slow scan: $st $out"; fi
+printf '#!/bin/sh\nsleep 4\n' > "$HS/hang"; chmod +x "$HS/hang"
+start_scan_server "$GD" HOST_SCAN_CACHE="$HS/cache-hang" HOST_SCAN_SCRIPT="$HS/scan-script" HOST_SCAN_ENTER="$HS/hang"
+st=0; out=$(hstat HOST_SCAN_WAIT=1) || st=$?
+if [ "$st" = 1 ] && [[ "$out" == *"no answer within 1 s"* ]]; then pass "hanging scan: gives up after the wait"; else fail "hang: $st $out"; fi
+stop_scan_server
+st=0; out=$(hstat GUARDIAN_DIR="$TMP/nowhere") || st=$?
+if [ "$st" = 69 ] && [[ "$out" == *"gemini-unraid-manager-guardian"* ]]; then pass "no guardian: exit 69 with a hint"; else fail "no guardian: $st $out"; fi
+if bash "$ROOT/host-status" --x >/dev/null 2>&1; then fail "arguments accepted"; else pass "arguments refused"; fi
+
+echo "host-status with the raw socket"
+mkdir -p "$HS/fullbin"
+cat > "$HS/fullbin/host" <<EOF
+#!/bin/bash
+[ "\$1" = sh ] || exit 1
+cat "$TMP/scan.txt"
+EOF
+chmod +x "$HS/fullbin/host"
+st=0; out=$(env -u DOCKER_HOST DOCKER_SOCK="$TMP/docker.sock" GEMINI_MD_SHARE="$TMP/share" PATH="$HS/fullbin:$PATH" bash "$ROOT/host-status" 2>&1) || st=$?
+if [ "$st" = 0 ] && [[ "$out" == *"System: Unraid 7.0.1"* ]]; then pass "full mode: scans through host"; else fail "full mode: $st $out"; fi
+if out=$(env -u DOCKER_HOST DOCKER_SOCK="$TMP/nope" bash "$ROOT/host-status" 2>&1); then fail "no docker: succeeded"; else pass "no docker access: refused"; fi
 
 echo "guard: still silent for everyday commands"
 expect_allowed 'logs plex'
@@ -636,6 +960,70 @@ if PATH="$TMP/bin:$PATH" bash "$ROOT/logs" >/dev/null 2>&1; then fail "logs with
 PATH="$TMP/bin:$PATH" bash "$ROOT/logs" --since 1h plex > "$TMP/logs2.out" 2>&1
 expect_contains "$TMP/logs2.out" "=== BEGIN container log: plex ("
 if PATH="$TMP/bin:$PATH" bash "$ROOT/logs" --since 1h >/dev/null 2>&1; then fail "logs with only options succeeded"; else pass "logs with only options exits non-zero"; fi
+
+# ── logs helper behind the socket proxy ──────────────────────────────────────
+echo "logs helper behind the socket proxy"
+python3 -I - "$TMP/api.sock" "$TMP/api-requests" <<'EOF' &
+import socketserver, struct, sys
+from http.server import BaseHTTPRequestHandler
+sock, reqlog = sys.argv[1], sys.argv[2]
+def frame(stream, data):
+    return struct.pack(">BxxxI", stream, len(data)) + data
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def address_string(self): return "unix"
+    def do_GET(self):
+        with open(reqlog, "a") as f: f.write(self.path + "\n")
+        if self.path.startswith("/containers/plex/logs?"):
+            body = frame(1, b"hello out\n") + frame(2, b"\x1b[31mERR\x1b[0m bad\n") + frame(1, b"last line\n")
+            code = 200
+        elif self.path.startswith("/containers/ttybox/logs?"):
+            body, code = b"tty line one\ntty line two\n", 200
+        else:
+            body, code = b'{"message":"No such container: ghost"}', 404
+        self.send_response(code); self.send_header("Content-Length", str(len(body))); self.end_headers()
+        self.wfile.write(body)
+class S(socketserver.ThreadingMixIn, socketserver.UnixStreamServer): daemon_threads = True
+S(sock, H).serve_forever()
+EOF
+API_PID=$!
+for _ in $(seq 50); do [ -S "$TMP/api.sock" ] && break; sleep 0.1; done
+plogs() { env DOCKER_SOCK="$TMP/nope" DOCKER_HOST="unix://$TMP/api.sock" PATH="$TMP/bin:$PATH" bash "$ROOT/logs" "$@" 2>&1; }
+plogs plex > "$TMP/plogs.out"
+expect_contains "$TMP/plogs.out" "=== BEGIN container log: plex (3 lines, newest last)"
+expect_contains "$TMP/plogs.out" "hello out"
+expect_contains "$TMP/plogs.out" "ERR bad"
+expect_contains "$TMP/plogs.out" "last line"
+if grep -q $'\x1b' "$TMP/plogs.out"; then fail "escape bytes left (proxy mode)"; else pass "escape bytes removed (proxy mode)"; fi
+if LC_ALL=C grep -q $'[\x01\x02]' "$TMP/plogs.out"; then fail "frame headers left in output"; else pass "frame headers removed"; fi
+if tail -1 "$TMP/api-requests" | grep -qx '/containers/plex/logs?stdout=1&stderr=1&tail=200'; then pass "default request: tail 200"; else fail "request: $(tail -1 "$TMP/api-requests")"; fi
+plogs ttybox > "$TMP/plogs2.out"
+expect_contains "$TMP/plogs2.out" "(2 lines, newest last)"
+expect_contains "$TMP/plogs2.out" "tty line two"
+plogs --tail 50 --since 10m -t plex >/dev/null
+req=$(tail -1 "$TMP/api-requests")
+since=$(printf '%s' "$req" | sed -n 's/.*since=\([0-9]*\).*/\1/p')
+if [[ "$req" == *"tail=50"* && "$req" == *"timestamps=1"* ]] && [ -n "$since" ] && [ $(( $(date +%s) - since - 600 )) -le 5 ]; then
+  pass "--tail, --since 10m and -t passed on"
+else
+  fail "options request: $req"
+fi
+plogs plex --since=2026-01-01T00:00:00Z --until 1700000000 >/dev/null
+req=$(tail -1 "$TMP/api-requests")
+if [[ "$req" == *"since=$(date -d 2026-01-01T00:00:00Z +%s)"* && "$req" == *"until=1700000000"* ]]; then pass "date and timestamp values"; else fail "date request: $req"; fi
+if out=$(plogs ghost); then fail "unknown container succeeded"; else
+  case "$out" in *"404"*"No such container"*) pass "unknown container: Docker's message" ;; *) fail "unknown container: $out" ;; esac
+fi
+if plogs '../../info' >/dev/null; then fail "path in the name accepted"; else pass "path in the name refused"; fi
+if plogs plex --follow >/dev/null; then pass "--follow dropped"; else fail "--follow broke the call"; fi
+if plogs plex --since bogus-time >/dev/null; then fail "bad time accepted"; else pass "bad time refused"; fi
+st=0
+# shellcheck disable=SC2016 # expands in the inner shell
+timeout 5 bash -c 'DOCKER_SOCK="$1/nope" DOCKER_HOST="unix://$1/api.sock" PATH="$TMP/bin:$PATH" bash "$2/logs" plex --since' _ "$TMP" "$ROOT" >/dev/null 2>&1 || st=$?
+if [ "$st" = 64 ]; then pass "--since without a value refused"; else fail "--since without a value: exit $st (124 = hung)"; fi
+st=0; DOCKER_SOCK="$TMP/nope" DOCKER_HOST="unix://$TMP/api.sock" PATH="$TMP/bin:$PATH" bash "$ROOT/logs" plex --since= >/dev/null 2>&1 || st=$?
+if [ "$st" = 64 ]; then pass "--since= refused"; else fail "--since=: exit $st"; fi
+kill "$API_PID" 2>/dev/null || true
 
 # ── tmux target syntax used by the entrypoint ────────────────────────────────
 echo "tmux target syntax"

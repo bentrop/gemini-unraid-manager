@@ -1,3 +1,8 @@
+# ── the guardian's Docker API filter ─────────────────────────────────────────
+# wollomatic/socket-proxy, a static Go binary, pinned by digest. Dependabot
+# proposes updates; the proxy acceptance test checks every one.
+FROM ghcr.io/wollomatic/socket-proxy:1.14.0@sha256:b9e5b7e320287ea329229c9cbe9c2f78492befe408c4510c6c76cd897696fa88 AS socket-proxy
+
 # ── runtime ──────────────────────────────────────────────────────────────────
 # Supports both Antigravity CLI (agy, default) and Gemini CLI (@google/gemini-cli),
 # selectable at runtime via AGENT_CLI=agy|gemini.
@@ -10,11 +15,14 @@ ARG GEMINI_CLI_VERSION=latest
 ARG AGY_VERSION=""
 
 # Docker CLI only (Debian's docker.io would pull in dockerd, containerd, runc).
-COPY --from=docker:28-cli /usr/local/bin/docker /usr/local/bin/docker
+# The real CLI sits behind a small wrapper (docker-wrapper → /usr/local/bin/docker)
+# that picks the guardian or the raw socket from the mounts.
+COPY --from=docker:28-cli /usr/local/bin/docker /usr/local/libexec/docker-cli
+COPY --from=socket-proxy /socket-proxy /usr/local/bin/socket-proxy
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       tini tmux git curl ca-certificates openssh-client \
-      ripgrep jq procps unzip xz-utils \
+      ripgrep jq procps socat unzip xz-utils \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # Install Gemini CLI (@google/gemini-cli)
@@ -37,8 +45,9 @@ RUN mkdir -p /opt/agy-install \
     && ln -sf "$AGY_REAL" /usr/local/bin/agy \
     && agy --version
 
-# Ship the base GEMINI.md, snippets, policies, agy configs, generator and helpers inside the image.
+# Ship the base GEMINI.md, snippets, host scan, policies, agy configs, generator and helpers inside the image.
 COPY gemini-md/            /usr/local/share/gemini-unraid-manager/gemini-md/
+COPY host-scan.sh          /usr/local/share/gemini-unraid-manager/host-scan.sh
 COPY policies/             /usr/local/share/gemini-unraid-manager/policies/
 COPY agy/                  /usr/local/share/gemini-unraid-manager/agy/
 COPY tmux.conf             /usr/local/share/gemini-unraid-manager/tmux.conf
@@ -47,11 +56,13 @@ COPY tmux.conf             /usr/local/share/gemini-unraid-manager/tmux.conf
 COPY bashrc                /usr/local/share/gemini-unraid-manager/bashrc
 RUN printf '\n' >> /etc/bash.bashrc && cat /usr/local/share/gemini-unraid-manager/bashrc >> /etc/bash.bashrc
 COPY settings.json         /usr/local/share/gemini-unraid-manager/settings.json
-COPY entrypoint.sh generate-gemini-md.sh host boot-mode logs gemini-guard gemini-session gemini-settings-merge gemini-login xdg-open /usr/local/bin/
-RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/generate-gemini-md.sh \
-             /usr/local/bin/host /usr/local/bin/boot-mode /usr/local/bin/logs /usr/local/bin/gemini-guard \
-             /usr/local/bin/gemini-session /usr/local/bin/gemini-settings-merge \
-             /usr/local/bin/gemini-login /usr/local/bin/xdg-open
+COPY docker-wrapper        /usr/local/bin/docker
+COPY entrypoint.sh generate-gemini-md.sh host boot-mode docker-mode docker-env logs gemini-guard gemini-session gemini-settings-merge gemini-login xdg-open host-status guardian guardian-scan healthcheck /usr/local/bin/
+RUN chmod +x /usr/local/bin/docker /usr/local/bin/entrypoint.sh /usr/local/bin/generate-gemini-md.sh \
+             /usr/local/bin/host /usr/local/bin/boot-mode /usr/local/bin/docker-mode /usr/local/bin/logs \
+             /usr/local/bin/gemini-guard /usr/local/bin/gemini-session /usr/local/bin/gemini-settings-merge \
+             /usr/local/bin/gemini-login /usr/local/bin/xdg-open /usr/local/bin/host-status \
+             /usr/local/bin/guardian /usr/local/bin/guardian-scan /usr/local/bin/healthcheck
 
 # - AGENT_CLI=agy: default for Google AI Pro/Ultra consumer subscriptions; use `gemini` for API key / Vertex AI / Enterprise.
 # - BROWSER=/usr/local/bin/xdg-open: captures clean single-line OAuth URLs for Console & Docker Logs.
@@ -68,12 +79,18 @@ ENV AGENT_CLI=agy \
 
 WORKDIR /workspace
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
-  CMD pgrep -f '(^|/)(gemini|agy)( |$)' >/dev/null || exit 1
+# The same image runs as gemini-unraid-manager and as its guardian
+# (`guardian`); the check knows both.
+# The start period covers a first host scan that spins up sleeping disks.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=300s --retries=3 \
+  CMD ["/usr/local/bin/healthcheck"]
 
 LABEL org.opencontainers.image.source="https://github.com/bentrop/gemini-unraid-manager" \
       org.opencontainers.image.description="Gemini CLI / Antigravity CLI as an Unraid system manager" \
       org.opencontainers.image.licenses="MIT"
 
-ENTRYPOINT ["/usr/bin/tini", "--"]
+# -s: tini registers as child subreaper. The guardian runs with --pid=host,
+# where tini is not PID 1; without it, orphaned scan processes would be
+# reparented to the host's init instead of being reaped here. Harmless as PID 1.
+ENTRYPOINT ["/usr/bin/tini", "-s", "--"]
 CMD ["/usr/local/bin/entrypoint.sh"]

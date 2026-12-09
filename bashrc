@@ -7,6 +7,10 @@
 # back in this shell.
 # Non-interactive shells (`bash -c`, the healthcheck) do not read this file.
 
+# Where Docker is (guardian or raw socket), as everywhere in the container.
+# shellcheck source=docker-env
+. /usr/local/bin/docker-env
+
 if [ -z "${TMUX:-}" ] && [ -t 0 ] && tmux has-session -t "=${TMUX_SESSION:-main}" 2>/dev/null; then
   # If the CLI is currently waiting on an OAuth sign-in screen, display the
   # clean, unwrapped single-line URL in this plain terminal BEFORE tmux takes
