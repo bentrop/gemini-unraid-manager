@@ -69,7 +69,7 @@ rm -f /root/.gemini/policies/unraid-manager.toml
 AGY_SETTINGS_DEFAULT="$SHARE/agy/settings.json"
 AGY_SETTINGS=/root/.gemini/antigravity-cli/settings.json
 AGY_STAMP=/root/.gemini/antigravity-cli/.gemini-unraid-manager-settings-version
-AGY_SETTINGS_VERSION=3
+AGY_SETTINGS_VERSION=4
 agy_stamp=$(cat "$AGY_STAMP" 2>/dev/null || true)
 case "$agy_stamp" in ''|*[!0-9]*) agy_stamp=0 ;; esac
 if [ ! -f "$AGY_SETTINGS" ]; then
@@ -183,6 +183,15 @@ if [ "$DOCKER_MODE" = none ]; then
         fi ) & ;;
   esac
 fi
+
+case "$REMOTE_CONTROL_MODE" in
+  daemon|interactive) ;;
+  attach) REMOTE_CONTROL_MODE=interactive ;;
+  *)
+    echo "Warning: REMOTE_CONTROL_MODE='$REMOTE_CONTROL_MODE' is unknown (expected 'daemon', 'interactive', or 'attach'); falling back to 'daemon'." >&2
+    REMOTE_CONTROL_MODE=daemon
+    ;;
+esac
 
 # ── Build CLI-specific launch arguments ──────────────────────────────────────
 ARGS=()

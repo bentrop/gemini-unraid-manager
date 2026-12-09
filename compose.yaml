@@ -77,7 +77,7 @@ services:
       # Persistent instance name shown in the Remote Control switcher (empty = container hostname).
       REMOTE_CONTROL_NAME: ""
       # "daemon" (default, stable persistent name via `agy remote-control start --name`)
-      # or "interactive" (live tmux mirror via `agy --remote-control`, appends two random words per restart).
+      # or "interactive" / "attach" (live tmux mirror via `agy --remote-control`, appends two random words per restart).
       REMOTE_CONTROL_MODE: daemon
       TZ: UTC
       # Optional language for answers and permission explanations (e.g. de, fr, es). Empty = English.

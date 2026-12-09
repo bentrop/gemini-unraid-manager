@@ -103,7 +103,7 @@ esac
 
 # ── Shell command extraction ─────────────────────────────────────────────────
 if [ "$mode" = "agy" ]; then
-  cmd=$(printf '%s' "$payload" | jq -r '.toolCall.args.CommandLine // empty' 2>/dev/null || true)
+  cmd=$(printf '%s' "$payload" | jq -r '.toolCall.args.CommandLine // .toolCall.args.command // empty' 2>/dev/null || true)
 else
   cmd=$(printf '%s' "$payload" | jq -r '.tool_input.command // empty' 2>/dev/null || true)
 fi

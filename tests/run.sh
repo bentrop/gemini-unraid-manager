@@ -1189,6 +1189,7 @@ if [ "$(jq -S . "$TMP/merged2.json")" = "$(jq -S . "$TMP/merged3.json")" ]; then
 # Antigravity CLI settings & hooks merges.
 echo "agy settings and hooks merge"
 if jq -e '.toolPermission == "request-review"' "$ROOT/agy/settings.json" >/dev/null; then pass "shipped agy toolPermission is request-review"; else fail "shipped agy toolPermission is not request-review"; fi
+if jq -e '.permissions.allow | index("read_file(/workspace)") != null' "$ROOT/agy/settings.json" >/dev/null; then pass "shipped agy allowlist includes read_file(/workspace)"; else fail "shipped agy allowlist missing read_file(/workspace)"; fi
 cat > "$TMP/agy-user.json" <<'EOF'
 { "model": "Gemini 4", "permissions": { "allow": ["command(docker ps)"], "deny": ["command(mdcmd delete)"] } }
 EOF
@@ -1222,6 +1223,62 @@ cat > "$TMP/agy-disabled-guard.json" <<'EOF'
 { "gemini-guard": { "enabled": false } }
 EOF
 if bash "$ROOT/gemini-settings-merge" --agy-hooks "$ROOT/agy/hooks.json" "$TMP/agy-disabled-guard.json" | jq -e '.["gemini-guard"].enabled == false' >/dev/null; then pass "agy hooks merge handles disabled stub without PreToolUse"; else fail "agy hooks merge failed on disabled stub"; fi
+
+# ── Global GEMINI.md symlink and 24 KB size warning ──────────────────────────
+echo "global GEMINI.md symlink and size warning"
+GDIR="$TMP/global-link-test"; mkdir -p "$GDIR/ws"
+GDEST="$GDIR/ws/GEMINI.md"
+GLINK="$GDIR/home/.gemini/config/GEMINI.md"
+out=$(PATH="$TMP/bin:$PATH" GEMINI_MD_DEST="$GDEST" GEMINI_MD_SHARE="$ROOT" \
+  AGY_GLOBAL_GEMINI_MD="$GLINK" DOCKER_SOCK="$TMP/no-sock" MOUNTINFO="$TMP/mi" \
+  bash "$ROOT/generate-gemini-md.sh" 2>&1)
+if [ -L "$GLINK" ] && [ "$(readlink "$GLINK")" = "$GDEST" ]; then
+  pass "generate-gemini-md.sh creates global symlink to GEMINI.md"
+else
+  fail "global symlink missing or wrong target: $(ls -la "$GLINK" 2>&1)"
+fi
+if grep -qF 'Your workspace and working directory is' "$GLINK"; then
+  pass "global symlink exposes /workspace guidance for Remote Control sessions"
+else
+  fail "global symlink missing /workspace guidance"
+fi
+if [[ "$out" != *"24,000-byte"* ]]; then
+  pass "no 24 KB warning on normal GEMINI.md"
+else
+  fail "unexpected 24 KB warning on normal GEMINI.md: $out"
+fi
+# Refresh preserves custom section and keeps symlink valid after atomic mv.
+printf '\n## Custom\n\nCustom marker line.\n' >> "$GDEST"
+PATH="$TMP/bin:$PATH" GEMINI_MD_DEST="$GDEST" GEMINI_MD_SHARE="$ROOT" \
+  AGY_GLOBAL_GEMINI_MD="$GLINK" DOCKER_SOCK="$TMP/no-sock" MOUNTINFO="$TMP/mi" \
+  bash "$ROOT/generate-gemini-md.sh" >/dev/null 2>&1
+if [ -L "$GLINK" ] && grep -q 'Custom marker line.' "$GLINK"; then
+  pass "global symlink stays valid and reflects ## Custom after refresh"
+else
+  fail "global symlink broken or lost ## Custom after refresh"
+fi
+# User-authored regular file at AGY_GLOBAL_GEMINI_MD is preserved with a warning.
+rm -f "$GLINK"
+printf 'User custom global rules\n' > "$GLINK"
+out=$(PATH="$TMP/bin:$PATH" GEMINI_MD_DEST="$GDEST" GEMINI_MD_SHARE="$ROOT" \
+  AGY_GLOBAL_GEMINI_MD="$GLINK" DOCKER_SOCK="$TMP/no-sock" MOUNTINFO="$TMP/mi" \
+  bash "$ROOT/generate-gemini-md.sh" 2>&1)
+if [ ! -L "$GLINK" ] && grep -q 'User custom global rules' "$GLINK" && [[ "$out" == *"not a symlink"* ]]; then
+  pass "regular user file at global GEMINI.md is not clobbered"
+else
+  fail "regular user file handling failed: $out"
+fi
+# Oversized GEMINI.md (> 24,000 bytes) emits a clear warning.
+rm -f "$GLINK"
+python3 -c 'print("\n## Custom\n\n" + ("x" * 25000))' >> "$GDEST"
+out=$(PATH="$TMP/bin:$PATH" GEMINI_MD_DEST="$GDEST" GEMINI_MD_SHARE="$ROOT" \
+  AGY_GLOBAL_GEMINI_MD="$GLINK" DOCKER_SOCK="$TMP/no-sock" MOUNTINFO="$TMP/mi" \
+  bash "$ROOT/generate-gemini-md.sh" 2>&1)
+if [[ "$out" == *"24,000-byte"* ]]; then
+  pass "warns when GEMINI.md exceeds 24,000 bytes"
+else
+  fail "missing 24 KB warning on oversized GEMINI.md"
+fi
 
 if [ "$FAIL" = 0 ]; then
   echo "all tests passed"

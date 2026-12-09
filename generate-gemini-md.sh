@@ -8,6 +8,21 @@
 set -euo pipefail
 
 DEST_FINAL="${GEMINI_MD_DEST:-/workspace/GEMINI.md}"
+# Symlink Antigravity CLI's global rules file (~/.gemini/config/GEMINI.md) to
+# GEMINI.md so headless Remote Control daemon sessions — which start with no
+# active workspace folder — still load the Unraid safety rules, detected
+# environment, and ## Custom section. Using ~/.gemini/config/GEMINI.md (rather
+# than ~/.gemini/GEMINI.md) keeps it Antigravity-only so Gemini CLI never
+# double-loads the file, and Antigravity deduplicates symlinked paths when
+# /workspace is also open (e.g. in tmux). When GEMINI_MD_DEST is overridden
+# (tests), skip touching /root unless AGY_GLOBAL_GEMINI_MD is explicitly set.
+if [ -n "${AGY_GLOBAL_GEMINI_MD+x}" ]; then
+  GLOBAL_LINK="$AGY_GLOBAL_GEMINI_MD"
+elif [ "$DEST_FINAL" = "/workspace/GEMINI.md" ]; then
+  GLOBAL_LINK="/root/.gemini/config/GEMINI.md"
+else
+  GLOBAL_LINK=""
+fi
 # Written next to it and moved into place at the end: the file can be
 # refreshed while the agent runs (see the entrypoint), and it must never
 # read half of it.
@@ -456,4 +471,23 @@ fi
 if [ -L "$DEST_FINAL" ] || ! mv -f "$DEST" "$DEST_FINAL" 2>/dev/null; then
   cat "$DEST" > "$DEST_FINAL"
 fi
+
+# Point Antigravity's global rules path at GEMINI.md without clobbering a
+# user-authored regular file.
+if [ -n "$GLOBAL_LINK" ]; then
+  mkdir -p "$(dirname "$GLOBAL_LINK")" 2>/dev/null || true
+  if [ -L "$GLOBAL_LINK" ] || [ ! -e "$GLOBAL_LINK" ]; then
+    ln -sfn "$DEST_FINAL" "$GLOBAL_LINK"
+  else
+    echo "Warning: $GLOBAL_LINK exists and is not a symlink; leaving it untouched (Remote Control daemon sessions read that file instead of $DEST_FINAL)." >&2
+  fi
+fi
+
+# Antigravity truncates single rule files above 24,000 bytes on line
+# boundaries, which would cut off the ## Custom section at the end.
+md_bytes=$(wc -c < "$DEST_FINAL" 2>/dev/null || echo 0)
+if [ "$md_bytes" -gt 24000 ]; then
+  echo "Warning: $DEST_FINAL is $md_bytes bytes (above Antigravity's 24,000-byte per-file rule limit, which can truncate ## Custom). Move long notes into separate files under /workspace and reference them from ## Custom." >&2
+fi
+
 echo "GEMINI.md generated at $DEST_FINAL"

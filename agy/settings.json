@@ -4,6 +4,7 @@
   "enableTerminalSandbox": false,
   "permissions": {
     "allow": [
+      "read_file(/workspace)",
       "command(docker ps)",
       "command(docker logs)",
       "command(logs)",

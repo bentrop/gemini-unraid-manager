@@ -120,6 +120,14 @@ judgment protect the system.**
 
 ## Container / Host Path Context
 
+Your workspace and working directory is `/workspace`. This instruction file
+lives at `/workspace/GEMINI.md` (and is linked at `~/.gemini/config/GEMINI.md`
+so Antigravity Remote Control browser sessions load it even when no workspace
+folder is open in the UI). Any user notes, scripts, or project files placed in
+the container's workspace live under `/workspace` — if a Remote Control session
+reports no active workspace folder, still treat `/workspace` as your working
+directory and reference files there explicitly as `/workspace/...`.
+
 This container does NOT have direct access to the host filesystem beyond what
 is bind-mounted. The available paths are listed in the "Detected Environment"
 section below. That section is a snapshot taken at container start; use live
