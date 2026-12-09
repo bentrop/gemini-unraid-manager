@@ -6,7 +6,8 @@
 #   3. Adjust appdata paths if yours is not /mnt/user/appdata (e.g. /mnt/cache/appdata)
 #   4. Choose AGENT_CLI: "agy" (Antigravity CLI, default for Google AI Pro/Ultra)
 #      or "gemini" (@google/gemini-cli for GEMINI_API_KEY / Vertex AI / Enterprise)
-#   5. Click "Compose Up", then click the container icon -> Console to sign in
+#   5. Click "Compose Up", then click the container icon -> Console to sign in once
+#   6. Control from https://antigravity.google.com (desktop/phone), Console, or SSH
 
 services:
   gemini-unraid-manager:
@@ -26,7 +27,6 @@ services:
     tty: true
 
     # Unraid Docker tab metadata (used by Compose Manager Plus).
-    # Note: the raw GitHub icon URL requires the repository to be public.
     labels:
       net.unraid.docker.managed: composeman
       net.unraid.docker.shell: bash

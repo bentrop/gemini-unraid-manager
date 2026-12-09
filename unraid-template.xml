@@ -14,22 +14,23 @@
   <License>MIT</License>
   <Overview>**For experienced Unraid users only. Careful: this app can do serious damage to your server if you don't know what you're doing.**
 
-Gemini CLI (`@google/gemini-cli`) or Antigravity CLI (`agy`) set up as an Unraid administrator, not as a coding tool: an AI assistant that manages containers, storage, VMs, plugins and configuration from the Unraid terminal or over SSH. Switch between `gemini` and `agy` anytime with the `AGENT_CLI` variable. It is meant to ask before it acts; that only holds as long as you keep the approval prompts on and read them.
+Antigravity CLI (`agy`, default) or Gemini CLI (`@google/gemini-cli`) set up as an Unraid administrator, not as a coding tool: an AI assistant that manages containers, storage, VMs, plugins and configuration from your browser or phone (https://antigravity.google.com), the Unraid terminal, or SSH. Switch between `agy` and `gemini` anytime with the `AGENT_CLI` variable. It is meant to ask before it acts; that only holds as long as you keep the approval prompts on and read them.
 
 **What it does**
-- Scans your storage (ZFS, btrfs, array), containers, VMs, plugins, User Scripts and network on every start and writes a GEMINI.md so Gemini knows your server.
+- Scans your storage (ZFS, btrfs, array), containers, VMs, plugins, User Scripts and network on every start and writes a GEMINI.md so the agent knows your server.
+- Starts Antigravity Remote Control automatically (`REMOTE_CONTROL=true`) so you can steer sessions and approve prompts from https://antigravity.google.com (including as a mobile PWA with push notifications).
 - Manages containers via the Docker socket and runs host commands through a short-lived helper container. No privileged mode needed.
 - Safe defaults: boot drive read-only, no shares mounted. Opt in to more access as needed.
-- Risky commands (downloads piped to a shell, network tools, deletes, writes to the flash drive) always ask for your approval with a reason, whatever the mode; disk formatting and wipes are blocked outright.
+- Risky commands (downloads piped to a shell, network tools, deletes, writes to the flash drive) always ask for your approval with a reason, whatever the mode; disk formatting, wipes, and guardrail tampering are blocked outright.
 
 **Requirements**
-A Google account (for interactive OAuth login), a Gemini API key (Google AI Studio), or Vertex AI credentials, plus access to the Docker socket.
+A Google account (for interactive OAuth login, works with Google AI Pro/Ultra via `agy`), a Gemini API key (Google AI Studio), or Vertex AI credentials, plus access to the Docker socket.
 
 **Setup**
 1. Apply this template with the default mounts (adjust the two appdata paths if yours is not /mnt/user/appdata).
-2. Click the container in the Docker tab, then Console: you are in the Gemini session.
-3. Log in with your Google account (open the printed URL in any browser and paste the code back; hold Shift while dragging to select text in the Console), or provide a `GEMINI_API_KEY` in the template. Leave the session with Ctrl-b, then d; it keeps running.
-4. Optional: a `gemini-unraid` command in the Unraid terminal. Two lines in /boot/config/go, shown in the guide (step 4); the container does not write to your host for this.
+2. Click the container in the Docker tab, then **Console**: a clean single-line Google Sign-In URL is shown before tmux attaches (also in Docker Logs). Open it in any browser, sign in, press Enter to attach, and paste the authorization code (or skip OAuth by setting `GEMINI_API_KEY`).
+3. Once signed in, use it anytime from https://antigravity.google.com (select `gemini-unraid-manager` in the instance switcher), the Unraid Console (`Ctrl-b` then `d` detaches while keeping it running; hold Shift + drag to copy text), or SSH.
+4. Optional: add a `gemini-unraid` host shortcut in `/boot/config/go` (shown in the guide); the container does not write to your host for this.
 Full walkthrough: https://github.com/bentrop/gemini-unraid-manager/blob/main/docs/getting-started.md
 
 **Warning**
