@@ -984,7 +984,10 @@ for _ in $(seq 20); do [ -f "$RC_STATE.running" ] && break; sleep 0.2; done
 if [ "$(cat "$RC_STATE.running" 2>/dev/null || true)" = "my-unraid" ]; then pass "daemon starts automatically once signed in with --name"; else fail "daemon did not start: $(cat "$RC_LOG")"; fi
 # Simulate daemon crash: supervisor must bring it back with the same --name.
 rm -f "$RC_STATE.running"
-for _ in $(seq 20); do [ -f "$RC_STATE.running" ] && break; sleep 0.2; done
+for _ in $(seq 30); do
+  [ -f "$RC_STATE.running" ] && grep -q "restarted as 'my-unraid'" "$TMP/rc-daemon.out" && break
+  sleep 0.2
+done
 if [ "$(cat "$RC_STATE.running" 2>/dev/null || true)" = "my-unraid" ] && grep -q "restarted as 'my-unraid'" "$TMP/rc-daemon.out"; then pass "daemon auto-restarts after crash with same name"; else fail "daemon did not restart: $(cat "$TMP/rc-daemon.out")"; fi
 kill -TERM "$RC_PID" 2>/dev/null || true
 wait "$RC_PID" 2>/dev/null || true
