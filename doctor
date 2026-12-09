@@ -57,8 +57,8 @@ SKILLS_DIR="${AGY_SKILLS_DIR:-/root/.gemini/config/skills}"
 # shellcheck source=docker-env
 [ -r "$BIN_DIR/docker-env" ] && . "$BIN_DIR/docker-env"
 
-printf '%sGemini Unraid Manager — Doctor%s\n' "$C_BOLD" "$C_RST"
-printf '%s────────────────────────────────────────────────────────────%s\n' "$C_DIM" "$C_RST"
+printf '%sGemini Unraid Manager - Doctor%s\n' "$C_BOLD" "$C_RST"
+printf '%s------------------------------------------------------------%s\n' "$C_DIM" "$C_RST"
 
 # 1. CLI binary & version
 if command -v "$CLI" >/dev/null 2>&1; then
@@ -157,8 +157,12 @@ elif [ "$CI_MODE" = false ]; then
 fi
 
 if [ -d "$SKILLS_DIR" ]; then
-  skill_count=$(find "$SKILLS_DIR" -maxdepth 2 -name SKILL.md 2>/dev/null | wc -l | tr -d ' ')
-  ok "Antigravity skills installed: $skill_count (in $SKILLS_DIR)"
+  skill_count=$(find -L "$SKILLS_DIR" -maxdepth 2 -name SKILL.md 2>/dev/null | wc -l | tr -d ' ')
+  if [ "$skill_count" -gt 0 ]; then
+    ok "Antigravity skills installed: $skill_count (in $SKILLS_DIR)"
+  else
+    warn "Antigravity skills installed: 0 (expected shipped Unraid skills in $SKILLS_DIR)"
+  fi
 fi
 
 # 5. Antigravity settings & hooks
@@ -244,7 +248,7 @@ if [ "$CI_MODE" = false ] && [ -x "$BIN_DIR/healthcheck" ]; then
   fi
 fi
 
-printf '%s────────────────────────────────────────────────────────────%s\n' "$C_DIM" "$C_RST"
+printf '%s------------------------------------------------------------%s\n' "$C_DIM" "$C_RST"
 if [ "$FAILS" -gt 0 ]; then
   printf '%sResult: %d failed, %d warning(s).%s\n' "$C_FAIL" "$FAILS" "$WARNS" "$C_RST"
   exit 1

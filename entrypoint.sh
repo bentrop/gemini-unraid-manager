@@ -308,7 +308,7 @@ case "$DOCKER_MODE" in
   full)  DOCKER_LABEL="Raw Docker socket (full host root)" ;;
   *)     DOCKER_LABEL="No Docker access" ;;
 esac
-echo "────────────────────────────────────────────────────────────────────────"
+echo "------------------------------------------------------------------------"
 echo "Gemini Unraid Manager is running (CLI: $AGENT_CLI)."
 if [ "$RC_ACTIVE" = true ] && [ "$REMOTE_CONTROL_MODE" = "interactive" ]; then
   echo "  Remote  : https://antigravity.google.com  (interactive: '$(hostname)-…')"
@@ -323,7 +323,7 @@ echo "  Console : Unraid Docker tab -> Console  (or: docker exec -it $(hostname)
 echo "  Access  : $DOCKER_LABEL  |  Boot flash: $BOOT_MODE_LABEL"
 gemini-login --status 2>/dev/null | sed 's/^/  /' || true
 echo "  Tools   : detach with Ctrl-b d, then run 'doctor' or 'gemini-config'"
-echo "────────────────────────────────────────────────────────────────────────"
+echo "------------------------------------------------------------------------"
 
 # Keep the container alive without burning CPU. On stop, end the Remote Control
 # daemon, background scan, and tmux server first so shutdown is fast and clean.

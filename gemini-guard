@@ -96,7 +96,7 @@ emit_ask() {
 # Gemini CLI tools (write_file, replace), and future-proof names (delete_file,
 # move_file, rename_file, apply_patch, notebook_edit).
 GUARD_PATH_RE='(^|/)\.gemini/(settings\.json|policies(/|$)|config/hooks\.json|antigravity-cli/settings\.json)|(^|/)(\.|_)agents?/hooks\.json$|^/usr/local/bin/(gemini-guard|host|host-status|boot-mode|docker|docker-env|docker-mode|logs|guardian|guardian-scan|healthcheck|agy-remote-daemon|entrypoint\.sh|gemini-session|gemini-settings-merge|generate-gemini-md\.sh|gemini-login|gemini-config|doctor|xdg-open)$|^/usr/local/libexec/docker-cli$|^/usr/local/share/gemini-unraid-manager(/|$)|^/etc/bash\.bashrc$'
-INSTR_PATH_RE='(^|/)(GEMINI|AGENTS|ENVIRONMENT)\.md$|(^|/)\.gemini/(config/)?(rules(/|$)|rules\.json$)|(^|/)(\.|_)agents?/(rules(/|$)|rules\.json$)|(^|/workspace/)[^/]*[Rr][Uu][Ll][Ee][Ss][^/]*\.md$'
+INSTR_PATH_RE='(^|/)(GEMINI|AGENTS|ENVIRONMENT)\.md$|(^|/)\.gemini/(config/|antigravity-cli/)?(rules|skills|agents)(/|$)|(^|/)\.gemini/(config/|antigravity-cli/)?(rules|skills|agents)\.json$|(^|/)(\.|_)agents?/(rules|skills|agents)(/|$)|(^|/)(\.|_)agents?/(rules|skills|agents)\.json$|(^|/workspace/)[^/]*[Rr][Uu][Ll][Ee][Ss][^/]*\.md$'
 
 matches_extra_protected() {
   local p="$1" pat
@@ -209,6 +209,11 @@ DOTDOT='/mnt[^[:space:]"'"'"']*/\.\.'
 ARGS='(([0-9]*>&[0-9]+|[0-9]*>>?[^[:space:];&|]+|[0-9]*<[^[:space:];&|]+|[^[:space:];&|]+)[[:space:]]+)*'
 # Block devices that must never be written to (/dev/null and /dev/zero stay allowed).
 BLOCKDEV='/dev/(sd|hd|vd|xvd|nvme|md|mmcblk|nbd|loop|sr|zd|dm-|mapper/|disk/)'
+# Guardrail configs and container scripts: unambiguous shell mutations are hard-blocked
+# (consistent with file-write tool protection); ambiguous verbs (e.g. `cp <guard> /tmp/bak`)
+# still prompt in the ask tier below.
+GUARD_FILES="(\.gemini/(settings\.json|policies(/|${T})|config/hooks\.json|antigravity-cli/settings\.json)|(\.|_)agents?/hooks\.json|/usr/local/bin/(gemini-guard|host|host-status|boot-mode|docker|docker-env|docker-mode|logs|guardian|guardian-scan|healthcheck|agy-remote-daemon|entrypoint\.sh|gemini-session|gemini-settings-merge|generate-gemini-md\.sh|gemini-login|gemini-config|doctor|xdg-open)(${T}|/)|/usr/local/libexec/docker-cli|/usr/local/share/gemini-unraid-manager|/etc/bash\.bashrc)"
+GUARD_DEST="[^[:space:];&|]*${GUARD_FILES}"
 
 # "label|extended regex" — the label is reported when blocked.
 rules=(
@@ -220,6 +225,7 @@ rules=(
   "sgdisk --zap|${B}sgdisk(.*[[:space:]])(--zap(-all)?|-[[:alpha:]]*[zZ])${T}"
   "zpool destroy/labelclear|${B}zpool[[:space:]]+(destroy|labelclear)${T}"
   "rm on a mount root|${B}rm[[:space:]]+${ARGS}${Q}(${ROOTS}|${DOTDOT})${T}"
+  "modifying security guardrail configuration|(>>?[[:space:]]*${Q}${GUARD_DEST}|${B}(tee|rm|truncate|mv|install|ln|chmod|chown)[[:space:]]+[^;&|]*${GUARD_DEST}|${B}sed[[:space:]]+[^;&|]*-[[:alpha:]]*i[^;&|]*${GUARD_DEST}|${B}cp[[:space:]]+${ARGS}[^[:space:];&|]+[[:space:]]+${Q}${GUARD_DEST}[[:space:]]*([;&|)\"']|$))"
 )
 
 for rule in "${rules[@]}"; do
@@ -239,8 +245,7 @@ INVOKE="${CMD_START}(${SH}[[:space:]]+-[a-z]*c[[:space:]]+)?${Q}(/[^[:space:]\"'
 WRITE_VERBS='(cp|mv|rsync|install|ln|tee|rm|mkdir|touch|truncate|chmod|chown|sed|tar|unzip|dd|curl|wget|cd|find|xargs)'
 RSYNC_REMOTE="rsync[[:space:]]+[^;&|]*(@|rsync:/|[[:space:]][^[:space:]/\"']+:[^[:space:]]*)"
 FLASH="/(host/)?boot(/|${T})"
-GUARD_FILES='(\.gemini/(settings\.json|policies(/|$)|config/hooks\.json|antigravity-cli/settings\.json)|(\.|_)agents?/hooks\.json|/usr/local/bin/(gemini-guard|host|host-status|boot-mode|docker|docker-env|docker-mode|logs|guardian|guardian-scan|healthcheck|agy-remote-daemon|entrypoint\.sh|gemini-session|gemini-settings-merge|generate-gemini-md\.sh|gemini-login|gemini-config|doctor|xdg-open)|/usr/local/libexec/docker-cli|/usr/local/share/gemini-unraid-manager|/etc/bash\.bashrc)'
-INSTR_FILES="((^|/|[\"'])(GEMINI|AGENTS|ENVIRONMENT)\.md${T}|(^|/)\.gemini/(config/)?(rules(/|${T})|rules\.json${T})|(^|/)(\.|_)agents?/(rules(/|${T})|rules\.json${T})|/workspace/[^[:space:];&|]*[Rr][Uu][Ll][Ee][Ss][^[:space:];&|]*\.md${T})"
+INSTR_FILES="((^|/|[\"'])(GEMINI|AGENTS|ENVIRONMENT)\.md${T}|(^|/)\.gemini/(config/|antigravity-cli/)?((rules|skills|agents)(/|${T})|(rules|skills|agents)\.json${T})|(^|/)(\.|_)agents?/((rules|skills|agents)(/|${T})|(rules|skills|agents)\.json${T})|/workspace/[^[:space:];&|]*[Rr][Uu][Ll][Ee][Ss][^[:space:];&|]*\.md${T})"
 DOCKER_HOSTY="(--privileged|--pid[= ]host|--net(work)?[= ]host|--ipc[= ]host|--userns[= ]host|--cap-add|--security-opt|(-v|--volume)([[:space:]]*|=)[\"']?/(:|boot[:/])|--mount[[:space:]]*[^[:space:]]*(source|src)=/(,|boot([,/\"'[:space:]]|$))|docker\.sock)"
 FLASH_TOUCH="(>>?[[:space:]]*${Q}${FLASH}|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*${Q}${FLASH}|${B}plugin[[:space:]]+(install|remove|update)${T})"
 ask_rules=(
