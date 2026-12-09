@@ -66,11 +66,13 @@ RUN chmod +x /usr/local/bin/docker /usr/local/bin/entrypoint.sh /usr/local/bin/g
 
 # - AGENT_CLI=agy: default for Google AI Pro/Ultra consumer subscriptions; use `gemini` for API key / Vertex AI / Enterprise.
 # - BROWSER=/usr/local/bin/xdg-open: captures clean single-line OAuth URLs for Console & Docker Logs.
+# - GEMINI_DIR=/root/.gemini: avoids agy's "Failed to resolve GeminiDir '.gemini': must be an absolute path" startup warning.
 # - GEMINI_FORCE_FILE_STORAGE=true: avoids Linux desktop keychain failures inside Docker for gemini-cli.
 # - NO_BROWSER=true: prevents headless browser-launch hangs.
 ENV AGENT_CLI=agy \
     REMOTE_CONTROL=true \
     BROWSER=/usr/local/bin/xdg-open \
+    GEMINI_DIR=/root/.gemini \
     GEMINI_FORCE_FILE_STORAGE=true \
     NO_BROWSER=true \
     TERM=xterm-256color \

@@ -36,6 +36,9 @@ Remove the Guardian path and add a path `/var/run/docker.sock` → `/var/run/doc
 **Disclaimer**
 Needs a Google account (works with personal Google AI Pro/Ultra via `agy`), a Gemini API key, or Vertex AI credentials. Not affiliated with Lime Technology or Google. The author accepts no liability for data loss or misconfiguration.</Overview>
   <Changes>
+### 0.2.0-beta.2
+- Set `GEMINI_DIR=/root/.gemini` in the image to silence Antigravity CLI's `Failed to resolve GeminiDir ".gemini": must be an absolute path` startup log noise.
+
 ### 0.2.0-beta.1
 - Ported upstream guardian companion mode (gemini-unraid-manager-guardian, socket-proxy Docker filter, host-status with per-disk SMART health, proxy-aware logs and host), plain-English permission explanations and guard reasons, and HTML-cleaned User Scripts in GEMINI.md.
 - Fixed Antigravity CLI default toolPermission from strict to request-review, fixed sparse-persistence settings merge, and added resource limits (--memory 6g --pids-limit 2048).
