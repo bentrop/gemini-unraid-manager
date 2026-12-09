@@ -27,7 +27,7 @@ trap stop_daemon TERM INT
 is_running() {
   local out
   out=$("$AGY_BIN" remote-control status 2>&1) || return 1
-  ! printf '%s\n' "$out" | grep -qiE 'not running|stopped|inactive|not installed|not registered'
+  ! printf '%s\n' "$out" | grep -qiE 'not running|stopped|inactive|not installed|not registered|not signed in|not logged in|unauthenticated'
 }
 
 cd /workspace 2>/dev/null || true
