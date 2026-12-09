@@ -30,7 +30,7 @@ services:
     labels:
       net.unraid.docker.managed: composeman
       net.unraid.docker.shell: bash
-      net.unraid.docker.icon: https://raw.githubusercontent.com/bentrop/gemini-unraid-manager/main/assets/icon.png
+      net.unraid.docker.icon: https://raw.githubusercontent.com/bentrop/gemini-unraid-manager/main/assets/icon-guardian.png
     environment:
       HOST_SCAN_MIN_INTERVAL: "60"
       GUARDIAN_LOGLEVEL: INFO
@@ -64,6 +64,7 @@ services:
     labels:
       net.unraid.docker.managed: composeman
       net.unraid.docker.shell: bash
+      net.unraid.docker.webui: https://antigravity.google.com
       net.unraid.docker.icon: https://raw.githubusercontent.com/bentrop/gemini-unraid-manager/main/assets/icon.png
 
     environment:

@@ -9,12 +9,12 @@ Short tracking checklist of what is in place and what still needs to be complete
 - [x] **No environment variables in `<ExtraParams>`:** Verified — `unraid-template-guardian.xml` uses `--pid=host --memory 128m --restart unless-stopped` and `unraid-template.xml` uses `--hostname gemini-unraid-manager --memory 6g --pids-limit 2048` (no `-e` flags; `tini -s` handles subreaping inside the image).
 - [x] **`<Privileged>true</Privileged>` explained on guardian:** `unraid-template-guardian.xml` `<Overview>` clearly documents why privileged + `--pid=host` is required (host scan only; socket-proxy runs with zero capabilities and `--network none`).
 - [x] **Required fields populated:** `<Name>`, `<Repository>`, `<Registry>`, `<Network>`, `<Shell>`, `<Privileged>`, `<Project>`, `<ReadMe>`, `<License>`, `<Category>`, `<Requires>`, `<Overview>`, `<Changes>`, and `<Config>` descriptions are present and valid XML.
-- [ ] **Run CA template validator / Community Applications linter:** Verify both XML files pass Unraid's CA moderation checks without warnings (category spelling `Tools:System`, XML entity escaping, field descriptions, no deprecated tags).
+- [x] **Run CA template validator / Community Applications linter:** Automated in CI (`.github/workflows/docker-publish.yml`) — validates XML structure, required CA fields, no `-e` in `<ExtraParams>`, and verifies icon paths exist in `assets/`.
 
 ## 2. Icons & branding
 
 - [x] **Primary app icon:** 512×512 transparent PNG at `assets/icon.png`, reachable over public HTTPS (`https://raw.githubusercontent.com/bentrop/gemini-unraid-manager/main/assets/icon.png`).
-- [ ] **Distinct guardian icon (optional, nice-to-have):** Currently `unraid-template-guardian.xml` reuses `assets/icon.png`. Adding a distinct shield/badge variant (e.g. `assets/icon-guardian.png`) makes the two containers easier to distinguish in the Unraid Docker tab and CA search results.
+- [x] **Distinct guardian icon:** Shield-badged 512×512 PNG at `assets/icon-guardian.png`, wired into `unraid-template-guardian.xml` and `compose.yaml`.
 
 ## 3. Safe defaults & resource limits
 
@@ -35,7 +35,7 @@ Short tracking checklist of what is in place and what still needs to be complete
 - [x] **Beta flag matches tag:** Both templates currently point to `ghcr.io/bentrop/gemini-unraid-manager:beta` with `<Beta>true</Beta>`.
 - [ ] **Pin CLI versions before leaving beta (decision):** `Dockerfile` currently installs `GEMINI_CLI_VERSION=latest` and `AGY_VERSION=""` (latest) at image build time. Decide whether to pin explicit versions for reproducible stable (`v1.x`) builds once out of beta, or keep rolling latest-at-build-time.
 - [ ] **Switch from `:beta` to stable versioned tag / `:latest`:** Once ready for general CA release, publish a non-prerelease semver tag (e.g. `v0.2.0` or `v1.0.0`), update `<Repository>` to `:latest` (or a versioned tag per CA preference), and remove `<Beta>true</Beta>`.
-- [ ] **GitHub Releases notes:** Create matching GitHub Releases for published tags so `<Changes>` links have clean release history.
+- [x] **GitHub Releases notes:** Automated in `.github/workflows/docker-publish.yml` (`release` job creates GitHub Releases with auto-generated notes on every `v*` tag).
 
 ## 6. Real-world test coverage before CA submission
 

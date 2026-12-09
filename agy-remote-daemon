@@ -55,7 +55,11 @@ stop_daemon() {
   fi
   exit 0
 }
+wake_daemon() {
+  if [ -n "$SLEEP_PID" ]; then kill -TERM "$SLEEP_PID" 2>/dev/null || true; fi
+}
 trap stop_daemon TERM INT
+trap wake_daemon USR1
 
 is_running() {
   local out pid
@@ -126,6 +130,19 @@ while true; do
     if [ "$MAX_FAILS" -gt 0 ] && [ "$fails" -ge "$MAX_FAILS" ]; then
       exit 1
     fi
-    sleep_interruptible "$RETRY_INTERVAL"
+    # Fast initial backoff while waiting for first Google sign-in so Remote
+    # Control appears within seconds of completing OAuth in Console.
+    if [ "$started_once" = false ] && [ "$RETRY_INTERVAL" -gt 5 ]; then
+      case "$fails" in
+        1) wait_s=2 ;;
+        2) wait_s=3 ;;
+        3) wait_s=5 ;;
+        4) wait_s=10 ;;
+        *) wait_s="$RETRY_INTERVAL" ;;
+      esac
+    else
+      wait_s="$RETRY_INTERVAL"
+    fi
+    sleep_interruptible "$wait_s"
   fi
 done

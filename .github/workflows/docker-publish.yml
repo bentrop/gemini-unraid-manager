@@ -26,7 +26,54 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: shellcheck
-        run: shellcheck -x -s bash entrypoint.sh generate-gemini-md.sh host boot-mode docker-mode logs gemini-guard gemini-session gemini-settings-merge gemini-login xdg-open agy-remote-daemon host-status guardian guardian-scan healthcheck docker-env docker-wrapper bashrc host-scan.sh tests/run.sh tests/proxy-acceptance.sh
+        run: shellcheck -x -s bash entrypoint.sh generate-gemini-md.sh host boot-mode docker-mode logs gemini-guard gemini-session gemini-settings-merge gemini-login gemini-config doctor xdg-open agy-remote-daemon host-status guardian guardian-scan healthcheck docker-env docker-wrapper bashrc host-scan.sh tests/run.sh tests/proxy-acceptance.sh
+
+      - name: Validate Unraid XML templates, agy settings, and skills
+        run: |
+          python3 - <<'PY'
+          import json, os, re, sys, xml.etree.ElementTree as ET
+
+          # 1. Validate both Unraid XML templates for Community Applications rules.
+          for tpl in ("unraid-template.xml", "unraid-template-guardian.xml"):
+              root = ET.parse(tpl).getroot()
+              for req in ("Name", "Repository", "Overview", "Category", "Icon", "Support", "Project", "License"):
+                  val = (root.findtext(req) or "").strip()
+                  assert val, f"{tpl}: missing required <{req}>"
+              extra = root.findtext("ExtraParams") or ""
+              assert not re.search(r'(^|\s)-e(\s|=)', extra), f"{tpl}: ExtraParams must not contain -e"
+              icon = (root.findtext("Icon") or "").strip()
+              if icon.startswith("https://raw.githubusercontent.com/bentrop/gemini-unraid-manager/main/"):
+                  rel = icon.split("/main/", 1)[1]
+                  assert os.path.isfile(rel), f"{tpl}: icon path {rel} not found in repo"
+          print("XML templates OK")
+
+          # 2. Validate shipped agy/settings.json against Antigravity schema rules.
+          with open("agy/settings.json", encoding="utf-8") as f:
+              s = json.load(f)
+          assert s.get("agentMode") == "", "agy/settings.json must set agentMode to empty string (default mode)"
+          assert s.get("toolPermission") == "request-review", "agy/settings.json toolPermission must be request-review"
+          assert s.get("enableTerminalSandbox") is False, "agy/settings.json enableTerminalSandbox must be false"
+          rule_re = re.compile(r"^(command|read_file|write_file|read_url|execute_url|mcp|unsandboxed)\(.*\)$")
+          for bucket in ("allow", "ask", "deny"):
+              for rule in s.get("permissions", {}).get(bucket, []):
+                  assert rule_re.match(rule), f"agy/settings.json invalid {bucket} rule: {rule}"
+          print("agy/settings.json OK")
+
+          # 3. Validate shipped Agent Skills frontmatter, naming, and 24 KB limit.
+          skill_dirs = sorted(d for d in os.listdir("skills") if os.path.isdir(os.path.join("skills", d)))
+          assert len(skill_dirs) >= 4, "expected at least 4 shipped skills"
+          for name in skill_dirs:
+              path = os.path.join("skills", name, "SKILL.md")
+              assert os.path.isfile(path), f"missing {path}"
+              text = open(path, encoding="utf-8").read()
+              m = re.match(r"^---\n(.*?)\n---\n(.*)$", text, re.S)
+              assert m, f"{path}: missing YAML frontmatter"
+              fm, body = m.group(1), m.group(2)
+              assert re.search(rf"^name:\s*{re.escape(name)}\s*$", fm, re.M), f"{path}: name must match folder {name}"
+              assert re.search(r"^description:\s*\S+", fm, re.M), f"{path}: description missing"
+              assert len(body.encode("utf-8")) < 24000, f"{path}: body exceeds 24 KB limit"
+          print(f"Skills OK ({len(skill_dirs)} skills)")
+          PY
 
       # socat serves the guardian's scan socket in the tests, as in the image.
       - name: Test dependencies
@@ -85,7 +132,12 @@ jobs:
           docker run --rm gemini-unraid-manager:smoke agy --version
           docker run --rm gemini-unraid-manager:smoke bash -c 'agy remote-control --help 2>&1; agy remote-control start --help 2>&1 | grep -q -- "--name"'
           docker run --rm gemini-unraid-manager:smoke bash -n /usr/local/bin/agy-remote-daemon
+          docker run --rm gemini-unraid-manager:smoke bash -c '/usr/local/bin/generate-gemini-md.sh --quick && test -L /root/.gemini/config/GEMINI.md && test -s /workspace/GEMINI.md'
           docker run --rm gemini-unraid-manager:smoke bash -c '/usr/local/bin/generate-gemini-md.sh && test -L /root/.gemini/config/GEMINI.md && test "$(readlink /root/.gemini/config/GEMINI.md)" = "/workspace/GEMINI.md" && test -s /workspace/ENVIRONMENT.md && test "$(wc -c < /workspace/GEMINI.md)" -lt 15000'
+          docker run --rm gemini-unraid-manager:smoke bash -c 'doctor --ci --plain'
+          docker run --rm gemini-unraid-manager:smoke bash -c 'command -v qrencode >/dev/null && qrencode -t UTF8 -m 1 "https://antigravity.google.com" >/dev/null'
+          docker run --rm gemini-unraid-manager:smoke bash -c 'gemini-config --help | grep -q "add-allow"'
+          docker run --rm gemini-unraid-manager:smoke bash -c 'tmux -f /usr/local/share/gemini-unraid-manager/tmux.conf new-session -d -s cfgtest -c /workspace && tmux kill-server'
           docker run --rm gemini-unraid-manager:smoke bash -c 'echo "{\"toolCall\":{\"name\":\"write_file\",\"args\":{\"Unknown\":\"/host/boot/x\"}}}" | gemini-guard | jq -e ".decision == \"force_ask\""'
           docker run --rm gemini-unraid-manager:smoke bash -c 'echo "{\"toolCall\":{\"name\":\"edit_file\",\"args\":{\"Path\":\"/workspace/GEMINI.md\"}}}" | gemini-guard | jq -e ".decision == \"force_ask\""'
           docker run --rm gemini-unraid-manager:smoke bash -c 'touch /run/agy-no-userns && echo "{\"toolCall\":{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"pwd\"}}}" | gemini-guard | jq -e ".decision == \"allow\" and .overwrite.BypassSandbox == true"'
@@ -130,3 +182,26 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          flags=(--generate-notes --title "$TAG")
+          case "$TAG" in
+            *-beta*|*-alpha*|*-rc*) flags+=(--prerelease) ;;
+          esac
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TAG"
+          else
+            gh release create "$TAG" "${flags[@]}"
+          fi

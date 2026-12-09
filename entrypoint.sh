@@ -28,12 +28,31 @@ case "$AGENT_CLI" in
 esac
 
 # ── Seed dotfiles into the persisted home on first run ───────────────────────
-[ -f /root/.tmux.conf ] || cp /usr/local/share/gemini-unraid-manager/tmux.conf /root/.tmux.conf
+SHARE=/usr/local/share/gemini-unraid-manager
+if [ ! -f /root/.tmux.conf ]; then
+  cp "$SHARE/tmux.conf" /root/.tmux.conf
+elif grep -qx 'set -g status off' /root/.tmux.conf \
+     && grep -qx '# Terminal passthrough and extended key support' /root/.tmux.conf \
+     && [ "$(wc -l < /root/.tmux.conf)" -le 13 ]; then
+  # Upgrade unmodified legacy stock tmux.conf to include the subtle hint bar.
+  cp "$SHARE/tmux.conf" /root/.tmux.conf
+fi
 
 # Seed configs for BOTH CLIs so switching AGENT_CLI (or running the other CLI
 # manually from a detached shell) always has the guard hook and defaults active.
-SHARE=/usr/local/share/gemini-unraid-manager
-mkdir -p /root/.gemini /root/.gemini/policies /root/.gemini/antigravity-cli /root/.gemini/config
+mkdir -p /root/.gemini /root/.gemini/policies /root/.gemini/antigravity-cli /root/.gemini/config /root/.gemini/config/skills
+
+# 0. Shipped Unraid Agent Skills (symlinked per skill so user skills are untouched)
+if [ -d "$SHARE/skills" ]; then
+  for skill_dir in "$SHARE/skills"/*; do
+    [ -d "$skill_dir" ] || continue
+    skill_name=$(basename "$skill_dir")
+    dest_skill="/root/.gemini/config/skills/$skill_name"
+    if [ -L "$dest_skill" ] || [ ! -e "$dest_skill" ]; then
+      ln -sfn "$skill_dir" "$dest_skill"
+    fi
+  done
+fi
 
 # 1. Gemini CLI settings (~/.gemini/settings.json)
 SETTINGS_DEFAULT="$SHARE/settings.json"
@@ -193,36 +212,20 @@ case "$DOCKER_MODE" in
   *) echo "Warning: no Docker access. Is the gemini-unraid-manager-guardian container running?" ;;
 esac
 
-# ── Make sure the host helper image is available ─────────────────────────────
-# `host` (and the scan below) start a tiny helper container; pull it now so
-# the first host command does not stall or fail on a cold cache. Only with the
-# raw socket: the proxy refuses pulls and container creation.
-if [ "$DOCKER_MODE" = full ]; then
-  if ! docker image inspect "$HOST_HELPER_IMAGE" >/dev/null 2>&1; then
-    timeout 60 docker pull -q "$HOST_HELPER_IMAGE" >/dev/null 2>&1 \
-      || echo "Warning: could not pull $HOST_HELPER_IMAGE within 60 s — the first host command will pull it instead."
+# ── Fast-path GEMINI.md seed (non-blocking boot) ─────────────────────────────
+# Ensure GEMINI.md and its global Antigravity symlink exist immediately (<50 ms)
+# so tmux, agy, and Remote Control launch in ~1 second without waiting for disk
+# spin-up, SMART probes, or helper-image pulls. The full environment scan then
+# runs in the background and atomically refreshes GEMINI.md + ENVIRONMENT.md.
+if [ ! -s /workspace/GEMINI.md ]; then
+  /usr/local/bin/generate-gemini-md.sh --quick >/dev/null 2>&1 || true
+else
+  if [ -L /root/.gemini/config/GEMINI.md ] || [ ! -e /root/.gemini/config/GEMINI.md ]; then
+    ln -sfn /workspace/GEMINI.md /root/.gemini/config/GEMINI.md
   fi
 fi
 
-# ── Generate / refresh GEMINI.md ─────────────────────────────────────────────
-/usr/local/bin/generate-gemini-md.sh
-
-# The guardian may come up later (boot order, a restart). Then rewrite
-# GEMINI.md once it is reachable, so it does not keep saying "no Docker
-# access". Checking for a socket file in RAM every 5 s costs nothing and
-# touches no disk.
-if [ "$DOCKER_MODE" = none ]; then
-  case "${DOCKER_HOST:-}" in
-    unix://*)
-      ( while [ "$(docker-mode)" = none ]; do sleep 5; done
-        if /usr/local/bin/generate-gemini-md.sh >/dev/null; then
-          echo "Docker: the guardian is reachable now; GEMINI.md refreshed."
-        else
-          echo "Docker: the guardian is reachable now, but GEMINI.md could not be refreshed."
-        fi ) & ;;
-  esac
-fi
-
+# ── Build CLI-specific launch arguments ──────────────────────────────────────
 case "$REMOTE_CONTROL_MODE" in
   daemon|interactive) ;;
   attach) REMOTE_CONTROL_MODE=interactive ;;
@@ -232,10 +235,10 @@ case "$REMOTE_CONTROL_MODE" in
     ;;
 esac
 
-# ── Build CLI-specific launch arguments ──────────────────────────────────────
 ARGS=()
 RC_ACTIVE=false
 RC_DAEMON_PID=""
+BG_SCAN_PID=""
 if [ "$AGENT_CLI" = "agy" ]; then
   [ "$CONTINUE" = "true" ] && ARGS+=(--continue)
   case "$REMOTE_CONTROL" in
@@ -273,23 +276,60 @@ if [ "$RC_ACTIVE" = true ] && [ "$REMOTE_CONTROL_MODE" != "interactive" ]; then
   RC_DAEMON_PID=$!
 fi
 
+# ── Background host scan, helper image pre-pull, and late-guardian watcher ──
+(
+  if [ "$DOCKER_MODE" = full ]; then
+    if ! docker image inspect "$HOST_HELPER_IMAGE" >/dev/null 2>&1; then
+      timeout 60 docker pull -q "$HOST_HELPER_IMAGE" >/dev/null 2>&1 \
+        || echo "Warning: could not pull $HOST_HELPER_IMAGE within 60 s — the first host command will pull it instead."
+    fi
+  fi
+  if [ "$DOCKER_MODE" = full ] || [ "$DOCKER_MODE" = proxy ]; then
+    /usr/local/bin/generate-gemini-md.sh || echo "Warning: background GEMINI.md refresh failed."
+  else
+    /usr/local/bin/generate-gemini-md.sh --quick >/dev/null 2>&1 || true
+    case "${DOCKER_HOST:-}" in
+      unix://*)
+        while [ "$(docker-mode)" = none ]; do sleep 5; done
+        if /usr/local/bin/generate-gemini-md.sh >/dev/null; then
+          echo "Docker: the guardian is reachable now; GEMINI.md refreshed."
+        else
+          echo "Docker: the guardian is reachable now, but GEMINI.md could not be refreshed."
+        fi ;;
+    esac
+  fi
+) &
+BG_SCAN_PID=$!
+
+# ── Crisp startup summary in Docker Logs ─────────────────────────────────────
+BOOT_MODE_LABEL=$(boot-mode 2>/dev/null || echo unknown)
+case "$DOCKER_MODE" in
+  proxy) DOCKER_LABEL="Guardian proxy (${DOCKER_HOST#unix://})" ;;
+  full)  DOCKER_LABEL="Raw Docker socket (full host root)" ;;
+  *)     DOCKER_LABEL="No Docker access" ;;
+esac
+echo "────────────────────────────────────────────────────────────────────────"
 echo "Gemini Unraid Manager is running (CLI: $AGENT_CLI)."
-echo "  Attach: docker exec -it \$(hostname) tmux attach -t $SESSION"
 if [ "$RC_ACTIVE" = true ] && [ "$REMOTE_CONTROL_MODE" = "interactive" ]; then
-  echo "  Remote: https://antigravity.google.com (interactive mode: '$(hostname)-…' in the instance switcher)"
+  echo "  Remote  : https://antigravity.google.com  (interactive: '$(hostname)-…')"
 elif [ "$RC_ACTIVE" = true ]; then
-  echo "  Remote: https://antigravity.google.com (select '$REMOTE_CONTROL_NAME' in the instance switcher)"
+  echo "  Remote  : https://antigravity.google.com  (instance: '$REMOTE_CONTROL_NAME')"
 elif [ "$AGENT_CLI" = "agy" ]; then
-  echo "  Remote: Remote Control is disabled (set REMOTE_CONTROL=true and REMOTE_CONTROL_NAME to enable)"
+  echo "  Remote  : disabled (set REMOTE_CONTROL=true to enable)"
 else
-  echo "  Remote: Remote Control requires AGENT_CLI=agy"
+  echo "  Remote  : requires AGENT_CLI=agy"
 fi
+echo "  Console : Unraid Docker tab -> Console  (or: docker exec -it $(hostname) bash)"
+echo "  Access  : $DOCKER_LABEL  |  Boot flash: $BOOT_MODE_LABEL"
 gemini-login --status 2>/dev/null | sed 's/^/  /' || true
+echo "  Tools   : detach with Ctrl-b d, then run 'doctor' or 'gemini-config'"
+echo "────────────────────────────────────────────────────────────────────────"
 
 # Keep the container alive without burning CPU. On stop, end the Remote Control
-# daemon and tmux server first so the agent shuts down cleanly.
+# daemon, background scan, and tmux server first so shutdown is fast and clean.
 TAIL_PID=""
 shutdown() {
+  if [ -n "$BG_SCAN_PID" ]; then kill -TERM "$BG_SCAN_PID" 2>/dev/null || true; fi
   if [ -n "$RC_DAEMON_PID" ]; then
     kill -TERM "$RC_DAEMON_PID" 2>/dev/null || true
     wait "$RC_DAEMON_PID" 2>/dev/null || true

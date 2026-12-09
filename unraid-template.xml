@@ -59,7 +59,7 @@ Needs a Google account (works with personal Google AI Pro/Ultra via `agy`), a Ge
 - Initial port of mygrexit/claude-unraid-manager supporting both Gemini CLI (@google/gemini-cli) and Antigravity CLI (agy) via AGENT_CLI=gemini|agy, with GEMINI.md auto-discovery, Policy Engine / permission defaults, dual-protocol gemini-guard hook, persistent tmux session, and Unraid template.
 </Changes>
   <Category>Tools:System</Category>
-  <WebUI/>
+  <WebUI>https://antigravity.google.com</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/bentrop/gemini-unraid-manager/main/unraid-template.xml</TemplateURL>
   <Icon>https://raw.githubusercontent.com/bentrop/gemini-unraid-manager/main/assets/icon.png</Icon>
   <ExtraParams>--hostname gemini-unraid-manager --memory 6g --pids-limit 2048</ExtraParams>

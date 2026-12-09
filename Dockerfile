@@ -22,7 +22,7 @@ COPY --from=socket-proxy /socket-proxy /usr/local/bin/socket-proxy
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       tini tmux git curl ca-certificates openssh-client \
-      ripgrep jq procps socat unzip xz-utils \
+      ripgrep jq procps socat unzip xz-utils qrencode \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # Install Gemini CLI (@google/gemini-cli)
@@ -45,8 +45,9 @@ RUN mkdir -p /opt/agy-install \
     && ln -sf "$AGY_REAL" /usr/local/bin/agy \
     && agy --version
 
-# Ship the base GEMINI.md, snippets, host scan, policies, agy configs, generator and helpers inside the image.
+# Ship the base GEMINI.md, snippets, host scan, skills, policies, agy configs, generator and helpers inside the image.
 COPY gemini-md/            /usr/local/share/gemini-unraid-manager/gemini-md/
+COPY skills/               /usr/local/share/gemini-unraid-manager/skills/
 COPY host-scan.sh          /usr/local/share/gemini-unraid-manager/host-scan.sh
 COPY policies/             /usr/local/share/gemini-unraid-manager/policies/
 COPY agy/                  /usr/local/share/gemini-unraid-manager/agy/
@@ -57,11 +58,12 @@ COPY bashrc                /usr/local/share/gemini-unraid-manager/bashrc
 RUN printf '\n' >> /etc/bash.bashrc && cat /usr/local/share/gemini-unraid-manager/bashrc >> /etc/bash.bashrc
 COPY settings.json         /usr/local/share/gemini-unraid-manager/settings.json
 COPY docker-wrapper        /usr/local/bin/docker
-COPY entrypoint.sh generate-gemini-md.sh host boot-mode docker-mode docker-env logs gemini-guard gemini-session gemini-settings-merge gemini-login xdg-open agy-remote-daemon host-status guardian guardian-scan healthcheck /usr/local/bin/
+COPY entrypoint.sh generate-gemini-md.sh host boot-mode docker-mode docker-env logs gemini-guard gemini-session gemini-settings-merge gemini-login gemini-config doctor xdg-open agy-remote-daemon host-status guardian guardian-scan healthcheck /usr/local/bin/
 RUN chmod +x /usr/local/bin/docker /usr/local/bin/entrypoint.sh /usr/local/bin/generate-gemini-md.sh \
              /usr/local/bin/host /usr/local/bin/boot-mode /usr/local/bin/docker-mode /usr/local/bin/logs \
              /usr/local/bin/gemini-guard /usr/local/bin/gemini-session /usr/local/bin/gemini-settings-merge \
-             /usr/local/bin/gemini-login /usr/local/bin/xdg-open /usr/local/bin/agy-remote-daemon \
+             /usr/local/bin/gemini-login /usr/local/bin/gemini-config /usr/local/bin/doctor \
+             /usr/local/bin/xdg-open /usr/local/bin/agy-remote-daemon \
              /usr/local/bin/host-status /usr/local/bin/guardian /usr/local/bin/guardian-scan /usr/local/bin/healthcheck
 
 # - AGENT_CLI=agy: default for Google AI Pro/Ultra consumer subscriptions; use `gemini` for API key / Vertex AI / Enterprise.

@@ -21,6 +21,7 @@
       "command(docker volume ls)",
       "command(boot-mode)",
       "command(docker-mode)",
+      "command(doctor)",
       "command(gemini-login --status)",
       "command(host zpool status)",
       "command(host zpool list)",

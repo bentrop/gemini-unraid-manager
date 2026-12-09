@@ -57,6 +57,8 @@ Press `Ctrl-b` then `d` to land in a container shell while the agent keeps runni
 | Command | What it does |
 |---|---|
 | `tmux attach -t main` | Re-attach to the running agent session |
+| `doctor` | Run a 2-second health, settings, Remote Control, and `gemini-guard` dry-run self-check |
+| `gemini-config` | Interactive settings helper (add shipped allow rules, change `toolPermission`/`agentMode`, refresh `GEMINI.md`, show Remote Control QR) |
 | `host-status` | Read-only overview of the Unraid host (SMART, ZFS, btrfs, array, VMs, plugins, network). Works behind the guardian and in full mode. Wakes spun-down disks |
 | `logs <container> [--tail 500 --since 1h]` | Read sanitized container logs (works behind the guardian without `docker inspect`) |
 | `docker-mode` | Print active Docker access mode (`proxy`, `full`, or `none`) |
@@ -83,6 +85,15 @@ If `agy` or `gemini` exits (crash, `/exit`, update), `gemini-session` waits 5 se
 | **Approval default** | `toolPermission: "request-review"` | `--approval-mode default`, `disableYoloMode: true` |
 | **Guard hook** | `PreToolUse` (`deny` / `force_ask`) | `BeforeTool` (`exit 2` / `ask`) |
 | **Session resume** | `--continue` | `--resume` |
+
+## Built-in Unraid Skills
+
+When using `AGENT_CLI=agy`, four focused Unraid skills are automatically linked into `~/.gemini/config/skills/` (using Antigravity's progressive disclosure, so they use virtually zero context tokens until relevant and never eat into `GEMINI.md`'s 24 KB limit):
+
+- `unraid-diagnostics` — read-only triage playbook (container logs, `host-status`, concise root-cause report).
+- `unraid-storage-health` — ZFS, btrfs, Unraid parity array, and SMART counter interpretation.
+- `unraid-docker-management` — Compose Manager Plus & Unraid XML template compatibility rules.
+- `unraid-safe-updates` — pre-update checks, backup verification, and post-update log validation.
 
 ## Customizing `GEMINI.md`
 

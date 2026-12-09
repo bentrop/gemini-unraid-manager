@@ -52,16 +52,17 @@ Full step-by-step walkthrough: **[docs/getting-started.md](docs/getting-started.
 Skip this if you set `GEMINI_API_KEY` or Vertex AI variables.
 
 1. In Unraid's **Docker** tab, click `gemini-unraid-manager` → **Console**.
-2. Before `tmux` attaches, the plain terminal displays a **clean, single-line, clickable Google Sign-In URL** (the same URL is also written to **Docker → Logs** and printed anytime by `gemini-login --url`).
+2. Before `tmux` attaches, the plain terminal shows a **guided 3-step sign-in card** with a clean, single-line clickable Google Sign-In URL (plus a scannable QR code on larger terminals, also written to **Docker → Logs** and `gemini-login --url`).
 3. Open that URL in any browser, sign in with your Google account, and copy the authorization code.
-4. Back in the Console, press **Enter** to attach to `agy`, paste the code (`Ctrl+Shift+V` or right-click → **Paste**), and press **Enter**.
+4. Paste the authorization code **right at the Console prompt** and press **Enter** — it forwards the code to `agy`, wakes the Remote Control daemon immediately, and attaches you to the session.
 
 Credentials persist in appdata (`/root/.gemini/`) across restarts and image updates.
 
 ### 2. Connect day-to-day
 
-- **Browser or phone (Remote Control, default with `AGENT_CLI=agy`):** Open **[https://antigravity.google.com](https://antigravity.google.com)** signed into the same Google account and pick `gemini-unraid-manager` (or your `REMOTE_CONTROL_NAME`) in the instance switcher. Runs as a supervised persistent daemon (`REMOTE_CONTROL_MODE=daemon`, default) so the instance keeps one stable name across restarts. On mobile, add `antigravity.google.com` to your home screen as a **PWA** for push notifications when an action awaits approval. (Set `REMOTE_CONTROL=false` or `REMOTE_CONTROL_NAME=off` to disable.)
-- **Unraid Web Console:** **Docker** tab → `gemini-unraid-manager` → **Console** (`Ctrl-b` then `d` detaches without stopping the agent; hold **Shift** while dragging to copy text).
+- **Browser or phone (Remote Control, default with `AGENT_CLI=agy`):** Click **WebUI** on `gemini-unraid-manager` in Unraid's Docker tab (or open **[https://antigravity.google.com](https://antigravity.google.com)**) signed into the same Google account and pick `gemini-unraid-manager` (or your `REMOTE_CONTROL_NAME`) in the instance switcher. Runs as a supervised persistent daemon (`REMOTE_CONTROL_MODE=daemon`, default) so the instance keeps one stable name across restarts. On mobile, add `antigravity.google.com` to your home screen as a **PWA** for push notifications when an action awaits approval (`gemini-config remote-qr` prints a scannable phone QR code). (Set `REMOTE_CONTROL=false` or `REMOTE_CONTROL_NAME=off` to disable.)
+- **Unraid Web Console:** **Docker** tab → `gemini-unraid-manager` → **Console** (`Ctrl-b` then `d` detaches without stopping the agent; hold **Shift** while dragging to copy text; a subtle bottom status bar reminds you of the shortcuts).
+- **Self-check & settings helpers:** Detach (`Ctrl-b` `d`) and run `doctor` for a full health & guard self-check, or `gemini-config` for an interactive configuration menu.
 - **SSH / host shortcut:** `ssh -t root@<unraid-ip> docker exec -it gemini-unraid-manager bash` (or install the one-word `gemini-unraid` shortcut — see [docs/usage.md](docs/usage.md)).
 
 ### 3. Switching between Guardian and Full Access

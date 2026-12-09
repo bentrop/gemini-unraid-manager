@@ -11,6 +11,11 @@
 # exercised outside the container (see tests/run.sh).
 set -euo pipefail
 
+QUICK=false
+if [ "${1:-}" = "--quick" ]; then
+  QUICK=true
+fi
+
 DEST_FINAL="${GEMINI_MD_DEST:-/workspace/GEMINI.md}"
 ENV_FINAL="${ENVIRONMENT_MD_DEST:-$(dirname "$DEST_FINAL")/ENVIRONMENT.md}"
 # Symlink Antigravity CLI's global rules file (~/.gemini/config/GEMINI.md) to
@@ -93,7 +98,7 @@ read_guardian_scan() {
 
 CONTAINERS=""
 CONTAINER_COUNT=0
-if [ "$DOCKER_MODE" = proxy ] || [ "$DOCKER_MODE" = full ]; then
+if [ "$QUICK" = false ] && { [ "$DOCKER_MODE" = proxy ] || [ "$DOCKER_MODE" = full ]; }; then
   if [ "$DOCKER_MODE" = proxy ]; then
     SCAN=$(read_guardian_scan)
     grep -q '^::HOSTNAME::.' <<< "$SCAN" || SCAN=""
@@ -460,7 +465,11 @@ emit_scan_missing_notice() {
 
   emit_docker_access
 
-  if [ "$DOCKER_MODE" = proxy ] || [ "$DOCKER_MODE" = full ]; then
+  if [ "$QUICK" = true ]; then
+    echo ""
+    echo "_Initial host scan is running in the background; GEMINI.md and \`${ENV_FINAL}\` will refresh automatically in a few seconds._"
+    echo ""
+  elif [ "$DOCKER_MODE" = proxy ] || [ "$DOCKER_MODE" = full ]; then
     if [ -z "$SCAN" ]; then
       emit_scan_missing_notice
     else
@@ -489,9 +498,16 @@ emit_scan_missing_notice() {
   esac
 } >> "$DEST"
 
-# ── Append user's custom section (or create an empty one) ────────────────────
-# Read only now, after the scan: the file may have been edited meanwhile
-# (a refresh runs while the agent works).
+# ── Append user's custom section and move into place under a short lock ──────
+# Read ## Custom only now, inside the lock, so concurrent refreshes (background
+# boot scan vs manual refresh) never race or lose user edits.
+LOCK_KEY=$(printf '%s' "$DEST_FINAL" | cksum | awk '{print $1}')
+LOCK_FILE="/tmp/gemini-md-${LOCK_KEY}.lock"
+if command -v flock >/dev/null 2>&1; then
+  exec 8>"$LOCK_FILE"
+  flock -w 15 8 || true
+fi
+
 CUSTOM_SECTION=""
 if [ -f "$DEST_FINAL" ] && grep -q "^$MARKER_CUSTOM" "$DEST_FINAL"; then
   CUSTOM_SECTION=$(sed -n "/^$MARKER_CUSTOM/,\$p" "$DEST_FINAL")
@@ -509,13 +525,16 @@ They will be preserved when the container restarts.
 EOF
 fi
 
-# Atomically move both files into place; a symlink or bind-mounted file cannot
-# be replaced by rename, so write through it instead.
-if [ -L "$ENV_FINAL" ] || ! mv -f "$ENV_DEST" "$ENV_FINAL" 2>/dev/null; then
-  cat "$ENV_DEST" > "$ENV_FINAL"
+if [ "$QUICK" = false ]; then
+  if [ -L "$ENV_FINAL" ] || ! mv -f "$ENV_DEST" "$ENV_FINAL" 2>/dev/null; then
+    cat "$ENV_DEST" > "$ENV_FINAL"
+  fi
 fi
 if [ -L "$DEST_FINAL" ] || ! mv -f "$DEST" "$DEST_FINAL" 2>/dev/null; then
   cat "$DEST" > "$DEST_FINAL"
+fi
+if command -v flock >/dev/null 2>&1; then
+  exec 8>&-
 fi
 
 # Point Antigravity's global rules path at GEMINI.md without clobbering a

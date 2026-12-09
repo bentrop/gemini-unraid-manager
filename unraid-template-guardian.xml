@@ -29,7 +29,7 @@ Install it before gemini-unraid-manager, with autostart on, and keep it above ge
   <Category>Tools:System</Category>
   <WebUI/>
   <TemplateURL>https://raw.githubusercontent.com/bentrop/gemini-unraid-manager/main/unraid-template-guardian.xml</TemplateURL>
-  <Icon>https://raw.githubusercontent.com/bentrop/gemini-unraid-manager/main/assets/icon.png</Icon>
+  <Icon>https://raw.githubusercontent.com/bentrop/gemini-unraid-manager/main/assets/icon-guardian.png</Icon>
   <ExtraParams>--pid=host --memory 128m --restart unless-stopped</ExtraParams>
   <PostArgs>/usr/local/bin/guardian</PostArgs>
   <DonateText/>

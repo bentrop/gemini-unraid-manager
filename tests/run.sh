@@ -1384,6 +1384,69 @@ else
   fail "missing 24 KB warning on oversized GEMINI.md"
 fi
 
+# ── generate-gemini-md.sh --quick fast-path seed ─────────────────────────────
+echo "generate-gemini-md.sh --quick"
+QDIR="$TMP/quick-test"; mkdir -p "$QDIR"
+out=$(PATH="$TMP/bin:$PATH" GEMINI_MD_DEST="$QDIR/GEMINI.md" GEMINI_MD_SHARE="$ROOT" \
+  AGY_GLOBAL_GEMINI_MD="$QDIR/global/GEMINI.md" DOCKER_SOCK="$TMP/docker.sock" MOUNTINFO="$TMP/mountinfo" \
+  bash "$ROOT/generate-gemini-md.sh" --quick 2>&1)
+if [ -s "$QDIR/GEMINI.md" ] && [ -L "$QDIR/global/GEMINI.md" ] && [ ! -e "$QDIR/ENVIRONMENT.md" ] \
+   && grep -q 'Initial host scan is running in the background' "$QDIR/GEMINI.md"; then
+  pass "--quick writes fast seed GEMINI.md + global symlink without running host scan"
+else
+  fail "--quick unexpected result: $out"
+fi
+
+# ── doctor and gemini-config ─────────────────────────────────────────────────
+echo "doctor and gemini-config"
+DDIR="$TMP/doctor-test"; mkdir -p "$DDIR/config/skills/unraid-diagnostics"
+cp "$ROOT/agy/settings.json" "$DDIR/agy-settings.json"
+cp "$ROOT/agy/hooks.json" "$DDIR/hooks.json"
+cp "$ROOT/skills/unraid-diagnostics/SKILL.md" "$DDIR/config/skills/unraid-diagnostics/SKILL.md"
+out=$(PATH="$TMP/bin:$PATH" AGENT_CLI=agy GEMINI_MD_SHARE="$ROOT" \
+  GEMINI_MD_DEST="$QDIR/GEMINI.md" ENVIRONMENT_MD_DEST="$TMP/ENVIRONMENT.md" \
+  AGY_GLOBAL_GEMINI_MD="$QDIR/global/GEMINI.md" \
+  AGY_SETTINGS_FILE="$DDIR/agy-settings.json" AGY_SETTINGS_DEFAULT="$ROOT/agy/settings.json" \
+  AGY_HOOKS_FILE="$DDIR/hooks.json" AGY_SKILLS_DIR="$DDIR/config/skills" \
+  AGY_NO_USERNS_FILE="$TMP/no-userns" DOCKER_SOCK="$TMP/no-sock" MOUNTINFO="$TMP/mountinfo" \
+  bash "$ROOT/doctor" --ci --plain 2>&1)
+if [[ "$out" == *"5/5 checks passed"* ]] && [[ "$out" == *"All checks passed"* ]]; then
+  pass "doctor --ci passes cleanly on healthy config"
+else
+  fail "doctor --ci failed: $out"
+fi
+# gemini-config add-allow / permission / agent-mode
+printf '{"permissions":{"allow":["command(docker ps)"]}}\n' > "$DDIR/user-agy.json"
+out=$(AGY_SETTINGS_FILE="$DDIR/user-agy.json" AGY_SETTINGS_DEFAULT="$ROOT/agy/settings.json" \
+  bash "$ROOT/gemini-config" add-allow 2>&1)
+if [[ "$out" == *"Added shipped read-only allow entries"* ]] \
+   && jq -e '.permissions.allow | index("read_file(/workspace)") != null and index("command(doctor)") != null' "$DDIR/user-agy.json" >/dev/null; then
+  pass "gemini-config add-allow unions missing shipped allow rules"
+else
+  fail "gemini-config add-allow failed: $out"
+fi
+AGY_SETTINGS_FILE="$DDIR/user-agy.json" AGY_SETTINGS_DEFAULT="$ROOT/agy/settings.json" \
+  bash "$ROOT/gemini-config" permission request-review >/dev/null
+AGY_SETTINGS_FILE="$DDIR/user-agy.json" AGY_SETTINGS_DEFAULT="$ROOT/agy/settings.json" \
+  bash "$ROOT/gemini-config" agent-mode default >/dev/null
+if jq -e '.toolPermission == "request-review" and .agentMode == ""' "$DDIR/user-agy.json" >/dev/null; then
+  pass "gemini-config permission & agent-mode update settings.json cleanly"
+else
+  fail "gemini-config permission/agent-mode failed: $(cat "$DDIR/user-agy.json")"
+fi
+
+# ── tmux.conf validation ─────────────────────────────────────────────────────
+echo "tmux.conf"
+if command -v tmux >/dev/null 2>&1; then
+  TS2="gum-cfg-$$"
+  if tmux -f "$ROOT/tmux.conf" new-session -d -s "$TS2" -c "$TMP" 2>/dev/null; then
+    pass "tmux.conf loads cleanly"
+    tmux kill-session -t "=$TS2" 2>/dev/null || true
+  else
+    fail "tmux.conf failed to load"
+  fi
+fi
+
 if [ "$FAIL" = 0 ]; then
   echo "all tests passed"
 else

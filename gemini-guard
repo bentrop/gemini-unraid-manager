@@ -95,7 +95,7 @@ emit_ask() {
 # retired IDE names (write_to_file, replace_file_content, multi_replace_file_content),
 # Gemini CLI tools (write_file, replace), and future-proof names (delete_file,
 # move_file, rename_file, apply_patch, notebook_edit).
-GUARD_PATH_RE='(^|/)\.gemini/(settings\.json|policies(/|$)|config/hooks\.json|antigravity-cli/settings\.json)|(^|/)(\.|_)agents?/hooks\.json$|^/usr/local/bin/(gemini-guard|host|host-status|boot-mode|docker|docker-env|docker-mode|logs|guardian|guardian-scan|healthcheck|agy-remote-daemon|entrypoint\.sh|gemini-session|gemini-settings-merge|generate-gemini-md\.sh|gemini-login|xdg-open)$|^/usr/local/libexec/docker-cli$|^/usr/local/share/gemini-unraid-manager(/|$)|^/etc/bash\.bashrc$'
+GUARD_PATH_RE='(^|/)\.gemini/(settings\.json|policies(/|$)|config/hooks\.json|antigravity-cli/settings\.json)|(^|/)(\.|_)agents?/hooks\.json$|^/usr/local/bin/(gemini-guard|host|host-status|boot-mode|docker|docker-env|docker-mode|logs|guardian|guardian-scan|healthcheck|agy-remote-daemon|entrypoint\.sh|gemini-session|gemini-settings-merge|generate-gemini-md\.sh|gemini-login|gemini-config|doctor|xdg-open)$|^/usr/local/libexec/docker-cli$|^/usr/local/share/gemini-unraid-manager(/|$)|^/etc/bash\.bashrc$'
 INSTR_PATH_RE='(^|/)(GEMINI|AGENTS|ENVIRONMENT)\.md$|(^|/)\.gemini/(config/)?(rules(/|$)|rules\.json$)|(^|/)(\.|_)agents?/(rules(/|$)|rules\.json$)|(^|/workspace/)[^/]*[Rr][Uu][Ll][Ee][Ss][^/]*\.md$'
 
 matches_extra_protected() {
@@ -239,7 +239,7 @@ INVOKE="${CMD_START}(${SH}[[:space:]]+-[a-z]*c[[:space:]]+)?${Q}(/[^[:space:]\"'
 WRITE_VERBS='(cp|mv|rsync|install|ln|tee|rm|mkdir|touch|truncate|chmod|chown|sed|tar|unzip|dd|curl|wget|cd|find|xargs)'
 RSYNC_REMOTE="rsync[[:space:]]+[^;&|]*(@|rsync:/|[[:space:]][^[:space:]/\"']+:[^[:space:]]*)"
 FLASH="/(host/)?boot(/|${T})"
-GUARD_FILES='(\.gemini/(settings\.json|policies(/|$)|config/hooks\.json|antigravity-cli/settings\.json)|(\.|_)agents?/hooks\.json|/usr/local/bin/(gemini-guard|host|host-status|boot-mode|docker|docker-env|docker-mode|logs|guardian|guardian-scan|healthcheck|agy-remote-daemon|entrypoint\.sh|gemini-session|gemini-settings-merge|generate-gemini-md\.sh|gemini-login|xdg-open)|/usr/local/libexec/docker-cli|/usr/local/share/gemini-unraid-manager|/etc/bash\.bashrc)'
+GUARD_FILES='(\.gemini/(settings\.json|policies(/|$)|config/hooks\.json|antigravity-cli/settings\.json)|(\.|_)agents?/hooks\.json|/usr/local/bin/(gemini-guard|host|host-status|boot-mode|docker|docker-env|docker-mode|logs|guardian|guardian-scan|healthcheck|agy-remote-daemon|entrypoint\.sh|gemini-session|gemini-settings-merge|generate-gemini-md\.sh|gemini-login|gemini-config|doctor|xdg-open)|/usr/local/libexec/docker-cli|/usr/local/share/gemini-unraid-manager|/etc/bash\.bashrc)'
 INSTR_FILES="((^|/|[\"'])(GEMINI|AGENTS|ENVIRONMENT)\.md${T}|(^|/)\.gemini/(config/)?(rules(/|${T})|rules\.json${T})|(^|/)(\.|_)agents?/(rules(/|${T})|rules\.json${T})|/workspace/[^[:space:];&|]*[Rr][Uu][Ll][Ee][Ss][^[:space:];&|]*\.md${T})"
 DOCKER_HOSTY="(--privileged|--pid[= ]host|--net(work)?[= ]host|--ipc[= ]host|--userns[= ]host|--cap-add|--security-opt|(-v|--volume)([[:space:]]*|=)[\"']?/(:|boot[:/])|--mount[[:space:]]*[^[:space:]]*(source|src)=/(,|boot([,/\"'[:space:]]|$))|docker\.sock)"
 FLASH_TOUCH="(>>?[[:space:]]*${Q}${FLASH}|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*${Q}${FLASH}|${B}plugin[[:space:]]+(install|remove|update)${T})"
