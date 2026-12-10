@@ -1973,7 +1973,8 @@ expect_ask 'tar -xf /tmp/payload.tar -C /' "extracts an archive"
 expect_ask 'tar -xzf /tmp/payload.tar.gz -P' "extracts an archive"
 expect_ask 'cd /root && tar xf /tmp/payload.tar' "extracts an archive"
 expect_ask 'unzip /tmp/payload.zip -d /root' "extracts a zip archive"
-expect_ask 'unzip /tmp/payload.zip -d /host/boot' "extracts a zip archive"
+expect_ask 'unzip /tmp/payload.zip -d /etc' "extracts a zip archive"
+expect_ask 'unzip /tmp/payload.zip -d /host/boot' "flash drive"
 expect_ask 'cpio -id < /tmp/x.cpio && cd /root' "extracts an archive"
 expect_allowed 'tar -tf /tmp/payload.tar -C /root'
 expect_allowed 'tar -xf /tmp/payload.tar -C /tmp/work'
