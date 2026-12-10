@@ -59,8 +59,8 @@ Press `Ctrl-b` then `d` to land in a container shell while the agent keeps runni
 | Command | What it does |
 |---|---|
 | `tmux attach -t main` | Re-attach to the running agent session |
-| `doctor` | Run a 2-second health, auth, Docker liveness, disk space, `GEMINI.md` size, broad-allowlist, audit log, and `gemini-guard` dry-run self-check |
-| `gemini-config` | Interactive settings helper (`allow-list`, `add-allow`, `remove-allow`, `reset-allow`, `permission`, `agent-mode`, `reload-remote`, `refresh`, `remote-qr`) — automatically live-reloads the Remote Control daemon after settings edits |
+| `doctor` / `doctor --prompt-budget` | Run a 2-second health, auth, Docker liveness, disk space, `GEMINI.md` size, broad-allowlist, audit log, and `gemini-guard` dry-run self-check (no syslog noise). `--prompt-budget` runs the 9-task read-only prompt-budget eval (`--strict` also flags outside-workspace `read_file` prompts) |
+| `gemini-config` | Interactive settings helper (`allow-list`, `add-allow`, `remove-allow`, `reset-allow`, `permission`, `agent-mode`, `eval`, `reload-remote`, `refresh`, `remote-qr`) — keeps up to 3 rolling `.bak` backups and live-reloads the Remote Control daemon after settings edits |
 | `host-status` | Read-only overview of the Unraid host (SMART, disk/flash `df` usage, ZFS, btrfs, array, VMs, plugins, network). Works behind the guardian and in full mode. Wakes spun-down disks |
 | `logs <container> [--tail 500 --since 1h --grep <regex> -i]` | Read sanitized container logs with optional built-in regex filtering (zero prompts, works behind the guardian without `docker inspect`) |
 | `docker-mode` | Print active Docker access mode (`proxy`, `full`, or `none`) |
@@ -136,7 +136,7 @@ Guardian container variables (`gemini-unraid-manager-guardian`):
 
 ## Building and Testing Locally
 
-The runtime image is `node:22-bookworm-slim` plus Antigravity CLI (`agy`), `@google/gemini-cli`, the Docker CLI, `wollomatic/socket-proxy` (pinned by digest), `socat`, `tmux`, `git`, `ssh`, `ripgrep`, and `jq`. Node.js is kept in the image for `@google/gemini-cli` and `npx`-based MCP servers. Both CLIs default to `latest` at build time; pin either with `--build-arg GEMINI_CLI_VERSION=<ver>` and/or `--build-arg AGY_VERSION=<ver>`.
+The runtime image is `node:22-bookworm-slim` plus pinned, SHA-512-verified Antigravity CLI (`agy`), pinned `@google/gemini-cli`, the Docker CLI, `wollomatic/socket-proxy` (pinned by digest), `socat`, `tmux`, `git`, `ssh`, `ripgrep`, `qrencode`, and `jq`. Node.js is kept in the image for `@google/gemini-cli` and `npx`-based MCP servers. To override pinned CLI versions at build time, pass `--build-arg GEMINI_CLI_VERSION=<ver>` and/or `--build-arg AGY_URL=<tarball-url> --build-arg AGY_SHA512=<sha512>` (or `--build-arg AGY_URL=""` to pull the latest `agy` via `install.sh`). See [docs/release-checklist.md](release-checklist.md) for the version-bump commands.
 
 ```bash
 # On the Unraid terminal (respects Settings -> Docker appdata path):
@@ -151,9 +151,8 @@ bash tests/run.sh
 # Full guardian acceptance test against a real Docker daemon:
 bash tests/proxy-acceptance.sh gemini-unraid-manager:local
 
-# Optional prompt-budget regression eval (inside a signed-in container, checks
-# that everyday read-only admin tasks run with zero denied_actions):
-bash tests/prompt-budget.sh
+# Headless read-only prompt-budget regression eval (inside a signed-in container):
+docker exec gemini-unraid-manager doctor --prompt-budget
 
 # Lint all shell scripts:
 shellcheck -x -s bash entrypoint.sh generate-gemini-md.sh host boot-mode docker-mode logs gemini-guard gemini-audit gemini-session gemini-settings-merge gemini-login gemini-config doctor xdg-open agy-remote-daemon host-status guardian guardian-scan guardian-audit guardian-watch healthcheck docker-env docker-wrapper bashrc host-scan.sh tests/run.sh tests/proxy-acceptance.sh tests/prompt-budget.sh

@@ -12,7 +12,7 @@
   <Project>https://github.com/bentrop/gemini-unraid-manager</Project>
   <ReadMe>https://github.com/bentrop/gemini-unraid-manager/blob/main/docs/security.md#guardian</ReadMe>
   <License>MIT</License>
-  <Overview>Companion for gemini-unraid-manager. It holds the Docker socket so that the AI agent never gets raw root access. Same image, updated together with the manager.
+  <Overview>**Unofficial community companion app for gemini-unraid-manager.** It holds the Docker socket so that the AI agent never gets raw root access. Same image, updated together with the manager.
 
 **What it lets the agent do**
 - Docker: list containers and images, read logs and stats, start, stop, restart. Everything else is refused: container inspect (shows passwords/env vars), exec, create, remove, pull, and the rest.
@@ -22,10 +22,16 @@
 The rules are built into the image. Editing this template cannot widen them. Privileged is needed for the host scan and file integrity check only: it enters the host's namespaces to run Unraid's own tools and reads SMART from the disks. The Docker filter itself runs without any capabilities. No network.
 
 **Setup**
-Install it before gemini-unraid-manager, with autostart on, and keep it above gemini-unraid-manager in the Docker tab so it starts first. Nothing to change in this template.</Overview>
+Install it before gemini-unraid-manager, enable Autostart, and keep it above gemini-unraid-manager in the Docker tab so it starts first. Nothing to change in this template.
+
+**Disclaimer &amp; Credits**
+Unofficial community port of mygrexit/claude-unraid-manager (socket proxy idea and first version by drxen00). Not affiliated with or endorsed by Google LLC or Lime Technology (Unraid).</Overview>
   <Changes>
+### 0.5.0-rc.1
+- Community Applications layout (`ca_profile.xml` + `templates/`), pinned CLI builds, and synchronized changelog.
+
 ### 0.4.0-beta.1
-- Added tamper-evident audit log receiver (`audit.sock` -> guardian Docker log + Unraid syslog with rate limiting) and 60-second integrity watcher (`guardian-watch`) comparing the manager's guard/audit files and `hooks.json` against the image.
+- Added tamper-evident audit log receiver (`audit.sock` -&gt; guardian Docker log + Unraid syslog with rate limiting) and 60-second integrity watcher (`guardian-watch`) comparing the manager's guard/audit files and `hooks.json` against the image.
 - Added disk/flash usage (`df`) to `host-scan.sh` / `host-status` (zero disk spin-up).
 - Update `gemini-unraid-manager` together with the guardian so the integrity check stays active.
 
@@ -34,7 +40,7 @@ Install it before gemini-unraid-manager, with autostart on, and keep it above ge
 </Changes>
   <Category>Tools:System</Category>
   <WebUI/>
-  <TemplateURL>https://raw.githubusercontent.com/bentrop/gemini-unraid-manager/main/unraid-template-guardian.xml</TemplateURL>
+  <TemplateURL>https://raw.githubusercontent.com/bentrop/gemini-unraid-manager/main/templates/gemini-unraid-manager-guardian.xml</TemplateURL>
   <Icon>https://raw.githubusercontent.com/bentrop/gemini-unraid-manager/main/assets/icon-guardian.png</Icon>
   <ExtraParams>--pid=host --memory 128m --restart unless-stopped</ExtraParams>
   <PostArgs>/usr/local/bin/guardian</PostArgs>

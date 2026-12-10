@@ -28,24 +28,42 @@ jobs:
       - name: shellcheck
         run: shellcheck -x -s bash entrypoint.sh generate-gemini-md.sh host boot-mode docker-mode logs gemini-guard gemini-audit gemini-session gemini-settings-merge gemini-login gemini-config doctor xdg-open agy-remote-daemon host-status guardian guardian-scan guardian-audit guardian-watch healthcheck docker-env docker-wrapper bashrc host-scan.sh tests/run.sh tests/proxy-acceptance.sh tests/prompt-budget.sh
 
-      - name: Validate Unraid XML templates, agy settings, and skills
+      - name: Validate CA profile, Unraid XML templates, agy settings, and skills
         run: |
           python3 - <<'PY'
           import json, os, re, sys, xml.etree.ElementTree as ET
 
-          # 1. Validate both Unraid XML templates for Community Applications rules.
-          for tpl in ("unraid-template.xml", "unraid-template-guardian.xml"):
+          # 1. Validate ca_profile.xml (required by ca.unraid.net).
+          ca_root = ET.parse("ca_profile.xml").getroot()
+          assert ca_root.tag == "CommunityApplications", "ca_profile.xml root must be <CommunityApplications>"
+          assert (ca_root.findtext("Profile") or "").strip(), "ca_profile.xml missing non-empty <Profile>"
+          assert (ca_root.findtext("WebPage") or "").strip(), "ca_profile.xml missing <WebPage>"
+          ca_icon = (ca_root.findtext("Icon") or "").strip()
+          if ca_icon.startswith("https://raw.githubusercontent.com/bentrop/gemini-unraid-manager/main/"):
+              rel = ca_icon.split("/main/", 1)[1]
+              assert os.path.isfile(rel), f"ca_profile.xml: icon path {rel} not found in repo"
+          print("ca_profile.xml OK")
+
+          # 2. Validate templates/ XMLs and verify root unraid-template*.xml stay byte-identical.
+          pairs = [
+              ("templates/gemini-unraid-manager.xml", "unraid-template.xml"),
+              ("templates/gemini-unraid-manager-guardian.xml", "unraid-template-guardian.xml"),
+          ]
+          for tpl, mirror in pairs:
+              assert open(tpl, "rb").read() == open(mirror, "rb").read(), f"{tpl} and {mirror} are out of sync"
               root = ET.parse(tpl).getroot()
-              for req in ("Name", "Repository", "Overview", "Category", "Icon", "Support", "Project", "License"):
+              for req in ("Name", "Repository", "Registry", "Overview", "Category", "Icon", "Support", "Project", "License", "TemplateURL"):
                   val = (root.findtext(req) or "").strip()
                   assert val, f"{tpl}: missing required <{req}>"
+              turl = (root.findtext("TemplateURL") or "").strip()
+              assert turl.startswith("https://raw.githubusercontent.com/"), f"{tpl}: TemplateURL must be raw GitHub URL"
               extra = root.findtext("ExtraParams") or ""
               assert not re.search(r'(^|\s)-e(\s|=)', extra), f"{tpl}: ExtraParams must not contain -e"
               icon = (root.findtext("Icon") or "").strip()
               if icon.startswith("https://raw.githubusercontent.com/bentrop/gemini-unraid-manager/main/"):
                   rel = icon.split("/main/", 1)[1]
                   assert os.path.isfile(rel), f"{tpl}: icon path {rel} not found in repo"
-          print("XML templates OK")
+          print("XML templates & mirrors OK")
 
           # 2. Validate shipped agy/settings.json against Antigravity schema rules.
           with open("agy/settings.json", encoding="utf-8") as f:
@@ -112,11 +130,11 @@ jobs:
         id: meta
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          # v1.2.3 → 1.2.3, 1.2, latest.  v1.2.3-beta.1 → 1.2.3-beta.1, beta.
+          # v1.2.3 → 1.2.3, 1.2, latest.  v1.2.3-beta.1 / v1.2.3-rc.1 → exact tag + beta.
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=beta,enable=${{ startsWith(github.ref, 'refs/tags/v') && contains(github.ref, '-beta') }}
+            type=raw,value=beta,enable=${{ startsWith(github.ref, 'refs/tags/v') && (contains(github.ref, '-beta') || contains(github.ref, '-rc')) }}
             type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-') }}
             type=ref,event=branch,prefix=test-,enable=${{ env.PUSH == 'true' && startsWith(github.ref, 'refs/heads/') }}
 
@@ -141,14 +159,16 @@ jobs:
           docker run --rm gemini-unraid-manager:smoke bash -c '/usr/local/bin/generate-gemini-md.sh --quick && test -L /root/.gemini/config/GEMINI.md && test -s /workspace/GEMINI.md'
           docker run --rm gemini-unraid-manager:smoke bash -c '/usr/local/bin/generate-gemini-md.sh && test -L /root/.gemini/config/GEMINI.md && test "$(readlink /root/.gemini/config/GEMINI.md)" = "/workspace/GEMINI.md" && test -s /workspace/ENVIRONMENT.md && test "$(wc -c < /workspace/GEMINI.md)" -lt 16000'
           docker run --rm gemini-unraid-manager:smoke bash -c 'doctor --ci --plain'
+          docker run --rm gemini-unraid-manager:smoke bash -c 'test -x /usr/local/share/gemini-unraid-manager/tests/prompt-budget.sh && bash /usr/local/share/gemini-unraid-manager/tests/prompt-budget.sh --help | grep -q -- "--strict"'
           docker run --rm gemini-unraid-manager:smoke bash -c 'command -v qrencode >/dev/null && qrencode -t UTF8 -m 1 "https://antigravity.google.com" >/dev/null'
-          docker run --rm gemini-unraid-manager:smoke bash -c 'gemini-config --help | grep -q "allow-list"'
+          docker run --rm gemini-unraid-manager:smoke bash -c 'gemini-config --help | grep -q "eval"'
           docker run --rm gemini-unraid-manager:smoke bash -c 'test "$AGY_CLI_DISABLE_AUTO_UPDATE" = "true"'
           docker run --rm gemini-unraid-manager:smoke bash -c 'tmux -f /usr/local/share/gemini-unraid-manager/tmux.conf new-session -d -s cfgtest -c /workspace && tmux kill-server'
-          docker run --rm gemini-unraid-manager:smoke bash -c 'echo "{\"toolCall\":{\"name\":\"write_file\",\"args\":{\"Unknown\":\"/host/boot/x\"}}}" | gemini-guard | jq -e ".decision == \"force_ask\""'
-          docker run --rm gemini-unraid-manager:smoke bash -c 'echo "{\"toolCall\":{\"name\":\"edit_file\",\"args\":{\"Path\":\"/workspace/GEMINI.md\"}}}" | gemini-guard | jq -e ".decision == \"force_ask\""'
-          docker run --rm gemini-unraid-manager:smoke bash -c 'echo "{\"toolCall\":{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"docker ps > /root/.bashrc\"}}}" | gemini-guard | jq -e ".decision == \"force_ask\""'
-          docker run --rm gemini-unraid-manager:smoke bash -c 'echo "{\"toolCall\":{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"host blkdiscard /dev/nvme0n1\"}}}" | gemini-guard | jq -e ".decision == \"deny\""'
+          docker run --rm gemini-unraid-manager:smoke bash -c 'echo "{\"toolCall\":{\"name\":\"write_file\",\"args\":{\"Unknown\":\"/host/boot/x\"}}}" | gemini-guard --selftest | jq -e ".decision == \"force_ask\""'
+          docker run --rm gemini-unraid-manager:smoke bash -c 'echo "{\"toolCall\":{\"name\":\"edit_file\",\"args\":{\"Path\":\"/workspace/GEMINI.md\"}}}" | gemini-guard --selftest | jq -e ".decision == \"force_ask\""'
+          docker run --rm gemini-unraid-manager:smoke bash -c 'echo "{\"toolCall\":{\"name\":\"write_file\",\"args\":{\"Path\":\"/root/.ssh/authorized_keys\"}}}" | gemini-guard --selftest | jq -e ".decision == \"force_ask\""'
+          docker run --rm gemini-unraid-manager:smoke bash -c 'echo "{\"toolCall\":{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"docker ps > /root/.bashrc\"}}}" | gemini-guard --selftest | jq -e ".decision == \"force_ask\""'
+          docker run --rm gemini-unraid-manager:smoke bash -c 'echo "{\"toolCall\":{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"host blkdiscard /dev/nvme0n1\"}}}" | gemini-guard --selftest | jq -e ".decision == \"deny\""'
           docker run --rm gemini-unraid-manager:smoke bash -c 'touch /run/agy-no-userns && echo "{\"toolCall\":{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"pwd\"}}}" | gemini-guard | jq -e ".decision == \"allow\" and .overwrite.BypassSandbox == true"'
           docker run --rm gemini-unraid-manager:smoke bash -c 'echo "{\"hookEventName\":\"PreToolUse\",\"conversationId\":\"s1\",\"toolCall\":{\"id\":\"c1\",\"name\":\"run_command\",\"args\":{\"CommandLine\":\"docker ps\",\"toolSummary\":\"smoke\"}}}" | gemini-audit | jq -e ".decision == \"allow\""'
           docker run --rm gemini-unraid-manager:smoke bash -c 'host; test $? -eq 64'

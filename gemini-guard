@@ -32,7 +32,16 @@
 # `bash -p` (ignoring BASH_ENV and exported shell functions).
 # Unparsable input fails closed for both CLIs; matched tools whose target
 # path/command cannot be extracted fail safe to force_ask/ask.
+# Usage:
+#   gemini-guard              normal PreToolUse / BeforeTool hook mode (stdin JSON)
+#   gemini-guard --selftest   dry-run mode used by `doctor`; skips gemini-audit
+#                             so self-tests never write fake alerts to syslog.
 set -uo pipefail
+
+SELFTEST=false
+if [ "${1:-}" = "--selftest" ]; then
+  SELFTEST=true
+fi
 
 ORIG_HOME="${HOME:-/root}"
 if [ "$0" -ef /usr/local/bin/gemini-guard ]; then
@@ -55,8 +64,10 @@ else
   tool=$(printf '%s' "$payload" | jq -r '.tool_name // empty' 2>/dev/null || true)
 fi
 
-# Mirror guard decisions to gemini-audit when available (never to stdout).
+# Mirror guard decisions to gemini-audit when available (never to stdout,
+# and skipped during `doctor` --selftest dry-runs so syslog stays clean).
 audit() {
+  [ "$SELFTEST" = false ] || return 0
   if [ -x "$SCRIPT_DIR/gemini-audit" ]; then
     "$SCRIPT_DIR/gemini-audit" --guard "$1" "${2%%. *}" <<< "$payload" >/dev/null 2>&1 || true
   fi
@@ -124,6 +135,7 @@ emit_ask() {
 # Gemini CLI tools (write_file, replace), and future-proof names (delete_file,
 # move_file, rename_file, apply_patch, notebook_edit).
 GUARD_PATH_RE='(^|/)\.gemini/(settings\.json|policies(/|$)|config/hooks\.json|antigravity-cli/settings\.json)|(^|/)(\.|_)agents?/hooks\.json$|^/usr/local/bin/(gemini-guard|gemini-audit|host|host-status|boot-mode|docker|docker-env|docker-mode|logs|guardian|guardian-scan|guardian-audit|guardian-watch|healthcheck|agy-remote-daemon|entrypoint\.sh|gemini-session|gemini-settings-merge|generate-gemini-md\.sh|gemini-login|gemini-config|doctor|xdg-open)$|^/usr/local/libexec/docker-cli$|^/usr/local/share/gemini-unraid-manager(/|$)|^/etc/bash\.bashrc$|^/etc/ld\.so\.preload$|(^|/)\.jq$'
+CRED_PATH_RE='(^|/)(\.ssh(/|$)|\.git-credentials$|\.gitconfig$|\.netrc$|\.config/gh(/|$)|\.docker/config\.json$)'
 INSTR_PATH_RE='(^|/)(GEMINI|AGENTS|ENVIRONMENT)\.md$|(^|/)\.gemini/(config/|antigravity-cli/)?(rules|skills|agents)(/|$)|(^|/)\.gemini/(config/|antigravity-cli/)?(rules|skills|agents)\.json$|(^|/)(\.|_)agents?/(rules|skills|agents)(/|$)|(^|/)(\.|_)agents?/(rules|skills|agents)\.json$|(^|/workspace/)[^/]*[Rr][Uu][Ll][Ee][Ss][^/]*\.md$|^/root/\.(bashrc|profile|bash_profile)$'
 
 matches_extra_protected() {
@@ -184,6 +196,11 @@ case "$tool" in
       for cand in "$lex_path" "$norm_path"; do
         if [ -z "$ask_reason" ] && printf '%s\n' "$cand" | grep -Eq '^/(host/)?boot(/|$)' && [ "$("$SCRIPT_DIR/boot-mode")" = "rw" ]; then
           ask_reason="gemini-guard: writes to $cand on the Unraid flash drive, where the server's configuration lives. A wrong change there can stop Unraid from booting properly; review the change before approving."
+        fi
+      done
+      for cand in "$lex_path" "$norm_path"; do
+        if [ -z "$ask_reason" ] && printf '%s\n' "$cand" | grep -Eq -- "$CRED_PATH_RE"; then
+          ask_reason="gemini-guard: writes to a credential, SSH, or authentication file ($cand). Changes here can grant remote login or alter stored tokens; review carefully before approving."
         fi
       done
       for cand in "$lex_path" "$norm_path"; do
@@ -296,6 +313,7 @@ RSYNC_REMOTE="rsync[[:space:]]+[^;&|]*(@|rsync:/|[[:space:]][^[:space:]/\"']+:[^
 FLASH="/(host/)?boot(/|${T})"
 PROC_ROOT="/proc/[0-9]+/root(/|${T})"
 PROTECTED_DIRS="((^|[^[:alnum:]_.-])\.gemini(/|${T})|/etc/[^/[:space:]\"']*[*?[]|/usr/local/(bin/)?[^/[:space:]\"']*[*?[]|ld\.so\.preload)"
+CRED_FILES="((^|/|~/)(\.ssh(/|${T})|\.git-credentials${T}|\.gitconfig${T}|\.netrc${T}|\.config/gh(/|${T})|\.docker/config\.json${T}))"
 INSTR_FILES="((^|/|[\"'])(GEMINI|AGENTS|ENVIRONMENT)\.md${T}|(^|/)\.gemini/(config/|antigravity-cli/)?((rules|skills|agents)(/|${T})|(rules|skills|agents)\.json${T})|(^|/)(\.|_)agents?/((rules|skills|agents)(/|${T})|(rules|skills|agents)\.json${T})|/workspace/[^[:space:];&|]*[Rr][Uu][Ll][Ee][Ss][^[:space:];&|]*\.md${T}|(^|/root/)\.(bashrc|profile|bash_profile)${T})"
 DOCKER_HOSTY="(--privileged|--pid[= ]host|--net(work)?[= ]host|--ipc[= ]host|--userns[= ]host|--uts[= ]host|--cgroupns[= ]host|--cap-add|--security-opt|--device([[:space:]]|=)|(-v|--volume)([[:space:]]*|=)[\"']?/(:|(boot|dev|etc|root|proc|sys|var/run|run)([:/\"'[:space:]]|$))|--mount[[:space:]]*[^[:space:]]*(source|src)=/(,|(boot|dev|etc|root|proc|sys|var/run|run)([,/\"'[:space:]]|$))|docker\.sock)"
 FLASH_TOUCH="(>>?\|?[[:space:]]*${Q}${FLASH}|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*${Q}${FLASH})"
@@ -304,6 +322,7 @@ ask_rules=(
   "downloads a program from the internet and runs it right away, unseen. Approve only if you know and trust the source|((curl|wget)[^|;&]*\|[[:space:]]*(sudo[[:space:]]+)?${SH}${T}|${SH}[[:space:]]+-c[[:space:]]+${Q}\\\$\((curl|wget)|<\((curl|wget))"
   "runs code hidden in encoded form (or via eval), so nobody can read what it does first. Deny it unless you know exactly where it came from|(base(64|32)[[:space:]]+(-d|--decode)[^|;&]*(\|[[:space:]]*(sudo[[:space:]]+)?(${SH}|python[0-9.]*|perl|node)|>>?)|(xxd|od)[[:space:]]+[^|;&]*\|[[:space:]]*(sudo[[:space:]]+)?${SH}${T}|${INVOKE}eval${T})"
   "touches security guardrail configuration, audit files, container scripts, or ~/.gemini internals (for example copying, symlinking, or globbing them). Check the source and destination before approving|(>>?\|?[[:space:]]*${Q}[^[:space:];&|]*${GUARD_FILES}|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*${GUARD_FILES}|${B}(ln|mv|rm|chmod|chown|cp|rsync|tar|zip|install|unlink)[[:space:]]+[^;&|]*${PROTECTED_DIRS})"
+  "writes to a credential, SSH, or authentication file (~/.ssh, ~/.git-credentials, ~/.gitconfig, ~/.netrc, ~/.config/gh, ~/.docker/config.json). Changes here can grant remote login or alter stored tokens; review carefully before approving|(>>?\|?[[:space:]]*${Q}[^[:space:];&|]*${CRED_FILES}|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*${CRED_FILES})"
   "edits this agent's own instruction, rule, or shell startup files. Review the change carefully before approving|(>>?\|?[[:space:]]*${Q}[^[:space:];&|]*${INSTR_FILES}|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*${INSTR_FILES})"
   "runs inline code or installs packages (including piped scripts), which can run arbitrary commands or write files. Check the code or package name before approving|(${INVOKE}(npx${T}|npm[[:space:]]+(install|i|exec|run)${T}|node[[:space:]]+[^;&|]*((-e|-p)${T}|(--eval|--print)(=|${T}))|python[0-9.]*[[:space:]]+[^;&|]*-c${T}|perl[[:space:]]+[^;&|]*(-[[:alpha:]]*[eE]|-[[:alpha:]]*i)|ruby[[:space:]]+[^;&|]*-e${T}|php[[:space:]]+[^;&|]*-r${T}|lua[[:space:]]+[^;&|]*-e${T})|${B}(g|m)?awk[[:space:]]+[^;&|]*system[[:space:]]*\(|(\||<<<?)[[:space:]]*(sudo[[:space:]]+)?(/usr/bin/|/bin/|/usr/local/bin/)?(python[0-9.]*|node|perl|ruby|php|${SH})${T}|${INVOKE}(python[0-9.]*|node|perl|ruby|php)[[:space:]]+[^;&|]*<<<?)"
   "executes a script from a temporary directory (/tmp or /dev/shm), which could run commands written earlier without showing them here. Read the script before approving|(${CMD_START}(/[^[:space:]\"']*/)?(${SH}|source|\.|python[0-9.]*|node|perl|ruby|php)[[:space:]]+(-[a-bd-zA-Z]+[[:space:]]+)*${Q}/(tmp|dev/shm)/|${INVOKE}(/tmp/|/dev/shm/)[^[:space:];&|]+)"

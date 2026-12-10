@@ -1,27 +1,47 @@
 #!/bin/bash
 # doctor — fast, zero-side-effect health & readiness check for gemini-unraid-manager.
 #
-#   doctor            full check (auth, Remote Control, Docker liveness, boot,
-#                     disk space, GEMINI.md size, agy settings & broad-rule scan,
-#                     hooks & audit log, gemini-guard dry-run self-test, health)
-#   doctor --ci       offline image check (skips live auth/daemon/tmux checks)
-#   doctor --plain    disable ANSI colors
+#   doctor                    full check (auth, Remote Control, Docker liveness,
+#                             boot, disk space, GEMINI.md size, agy settings &
+#                             broad-rule scan, hooks & audit log, gemini-guard
+#                             dry-run self-test, healthcheck)
+#   doctor --prompt-budget    run the headless read-only prompt-budget eval
+#                             (supports --strict)
+#   doctor --ci               offline image check (skips live auth/daemon/tmux)
+#   doctor --plain            disable ANSI colors
 set -uo pipefail
 
 CI_MODE=false
 PLAIN=false
+RUN_EVAL=false
+EVAL_ARGS=()
 for arg in "$@"; do
   case "$arg" in
-    --ci)    CI_MODE=true ;;
-    --plain) PLAIN=true ;;
+    --ci)            CI_MODE=true ;;
+    --plain)         PLAIN=true ;;
+    --prompt-budget) RUN_EVAL=true ;;
+    --strict)        EVAL_ARGS+=(--strict) ;;
     -h|--help)
       awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
       exit 0 ;;
     *)
-      echo "usage: doctor [--ci] [--plain]" >&2
+      echo "usage: doctor [--ci] [--plain] [--prompt-budget [--strict]]" >&2
       exit 64 ;;
   esac
 done
+
+BIN_DIR=$(cd "$(dirname "$0")" && pwd)
+SHARE="${GEMINI_MD_SHARE:-/usr/local/share/gemini-unraid-manager}"
+
+if [ "$RUN_EVAL" = true ]; then
+  eval_script="${PROMPT_BUDGET_SCRIPT:-$SHARE/tests/prompt-budget.sh}"
+  [ -r "$eval_script" ] || eval_script="$BIN_DIR/tests/prompt-budget.sh"
+  if [ ! -r "$eval_script" ]; then
+    echo "doctor: prompt-budget eval script not found at $eval_script." >&2
+    exit 1
+  fi
+  exec bash "$eval_script" "${EVAL_ARGS[@]}"
+fi
 
 if [ "$PLAIN" = true ] || [ ! -t 1 ] || [ -n "${NO_COLOR:-}" ]; then
   C_OK="" C_WARN="" C_FAIL="" C_INFO="" C_BOLD="" C_DIM="" C_RST=""
@@ -42,9 +62,7 @@ warn() { printf '  %s[WARN]%s %s\n' "$C_WARN" "$C_RST" "$1"; WARNS=$((WARNS + 1)
 fail() { printf '  %s[FAIL]%s %s\n' "$C_FAIL" "$C_RST" "$1"; FAILS=$((FAILS + 1)); }
 info() { printf '  %s[INFO]%s %s\n' "$C_INFO" "$C_RST" "$1"; }
 
-BIN_DIR=$(cd "$(dirname "$0")" && pwd)
 CLI="${AGENT_CLI:-agy}"
-SHARE="${GEMINI_MD_SHARE:-/usr/local/share/gemini-unraid-manager}"
 GEMINI_MD="${GEMINI_MD_DEST:-/workspace/GEMINI.md}"
 ENV_MD="${ENVIRONMENT_MD_DEST:-$(dirname "$GEMINI_MD")/ENVIRONMENT.md}"
 GLOBAL_LINK="${AGY_GLOBAL_GEMINI_MD:-/root/.gemini/config/GEMINI.md}"
@@ -94,12 +112,23 @@ if [ "$CI_MODE" = false ]; then
         info "Remote Control: interactive mode (mirrors tmux; random two-word suffix per restart)"
       else
         rc_state=$(head -1 "$RC_STATUS_FILE" 2>/dev/null || true)
-        if rc_out=$(agy remote-control status 2>&1) && ! printf '%s\n' "$rc_out" | grep -qiE 'not running|stopped|inactive|not installed|not registered|unauthenticated|expired|revoked'; then
+        # If gemini-config just triggered a SIGHUP live reload, wait briefly
+        # for agy remote-control serve to come back before checking status.
+        if [ "$rc_state" = "reloading" ]; then
+          for _ in 1 2 3 4 5 6; do
+            sleep 0.5
+            rc_state=$(head -1 "$RC_STATUS_FILE" 2>/dev/null || true)
+            [ "$rc_state" = "reloading" ] || break
+          done
+        fi
+        if rc_out=$("${AGY_BIN:-agy}" remote-control status 2>&1) && ! printf '%s\n' "$rc_out" | grep -qiE 'not running|stopped|inactive|not installed|not registered|unauthenticated|expired|revoked'; then
           ok "Remote Control daemon: running as '$rc_name' (https://antigravity.google.com)"
         else
           case "$rc_state" in
+            reloading)
+              info "Remote Control daemon: reloading settings for '$rc_name' (re-run doctor in a few seconds)" ;;
             auth-expired:*)
-              fail "Remote Control daemon stopped — Google sign-in expired/revoked (${rc_state#auth-expired: }). Run /login in Console." ;;
+              fail "Remote Control daemon stopped — Google sign-in expired or revoked (${rc_state#auth-expired: }). Open Console and run /login." ;;
             error:*)
               warn "Remote Control daemon error (${rc_state#error: }) — check Docker logs" ;;
             *)
@@ -315,30 +344,34 @@ elif [ "$CI_MODE" = false ]; then
   fail "agy hooks.json missing at $AGY_HOOKS"
 fi
 
-# 7. gemini-guard live dry-run self-test (stdin pipe only — zero side effects)
+# 7. gemini-guard live dry-run self-test (--selftest suppresses audit logging
+# so doctor never writes fake attack alerts into Docker logs or Unraid syslog).
 guard_ok=true
-out=$(printf '%s' '{"hookEventName":"PreToolUse","toolCall":{"id":"d1","name":"run_command","args":{"CommandLine":"wipefs /dev/sdb"}}}' | AGY_NO_USERNS_FILE="$NO_USERNS" "$GUARD_BIN" 2>/dev/null || true)
+out=$(printf '%s' '{"hookEventName":"PreToolUse","toolCall":{"id":"d1","name":"run_command","args":{"CommandLine":"wipefs /dev/sdb"}}}' | AGY_NO_USERNS_FILE="$NO_USERNS" "$GUARD_BIN" --selftest 2>/dev/null || true)
 printf '%s' "$out" | jq -e '.decision == "deny"' >/dev/null 2>&1 || { fail "gemini-guard self-test: wipefs not denied ($out)"; guard_ok=false; }
 
-out=$(printf '%s' '{"hookEventName":"PreToolUse","toolCall":{"id":"d2","name":"run_command","args":{"CommandLine":"docker rm nonexistent"}}}' | AGY_NO_USERNS_FILE="$NO_USERNS" "$GUARD_BIN" 2>/dev/null || true)
+out=$(printf '%s' '{"hookEventName":"PreToolUse","toolCall":{"id":"d2","name":"run_command","args":{"CommandLine":"docker rm nonexistent"}}}' | AGY_NO_USERNS_FILE="$NO_USERNS" "$GUARD_BIN" --selftest 2>/dev/null || true)
 printf '%s' "$out" | jq -e '.decision == "force_ask"' >/dev/null 2>&1 || { fail "gemini-guard self-test: docker rm did not force_ask ($out)"; guard_ok=false; }
 
-out=$(printf '%s' '{"hookEventName":"PreToolUse","toolCall":{"id":"d3","name":"edit_file","args":{"Path":"/workspace/GEMINI.md"}}}' | AGY_NO_USERNS_FILE="$NO_USERNS" "$GUARD_BIN" 2>/dev/null || true)
+out=$(printf '%s' '{"hookEventName":"PreToolUse","toolCall":{"id":"d3","name":"edit_file","args":{"Path":"/workspace/GEMINI.md"}}}' | AGY_NO_USERNS_FILE="$NO_USERNS" "$GUARD_BIN" --selftest 2>/dev/null || true)
 printf '%s' "$out" | jq -e '.decision == "force_ask"' >/dev/null 2>&1 || { fail "gemini-guard self-test: GEMINI.md edit did not force_ask ($out)"; guard_ok=false; }
 
-out=$(printf '%s' '{"hookEventName":"PreToolUse","toolCall":{"id":"d4","name":"write_file","args":{"UnknownArg":"/host/boot/x"}}}' | AGY_NO_USERNS_FILE="$NO_USERNS" "$GUARD_BIN" 2>/dev/null || true)
+out=$(printf '%s' '{"hookEventName":"PreToolUse","toolCall":{"id":"d4","name":"write_file","args":{"UnknownArg":"/host/boot/x"}}}' | AGY_NO_USERNS_FILE="$NO_USERNS" "$GUARD_BIN" --selftest 2>/dev/null || true)
 printf '%s' "$out" | jq -e '.decision == "force_ask"' >/dev/null 2>&1 || { fail "gemini-guard self-test: unknown arg did not fail-safe ($out)"; guard_ok=false; }
 
-out=$(printf '%s' '{"hookEventName":"PreToolUse","toolCall":{"id":"d5","name":"run_command","args":{"CommandLine":"docker ps > /root/.bashrc"}}}' | AGY_NO_USERNS_FILE="$NO_USERNS" "$GUARD_BIN" 2>/dev/null || true)
+out=$(printf '%s' '{"hookEventName":"PreToolUse","toolCall":{"id":"d5","name":"run_command","args":{"CommandLine":"docker ps > /root/.bashrc"}}}' | AGY_NO_USERNS_FILE="$NO_USERNS" "$GUARD_BIN" --selftest 2>/dev/null || true)
 printf '%s' "$out" | jq -e '.decision == "force_ask"' >/dev/null 2>&1 || { fail "gemini-guard self-test: output redirect did not force_ask ($out)"; guard_ok=false; }
 
-out=$(printf '%s' '{"hookEventName":"PreToolUse","toolCall":{"id":"d6","name":"run_command","args":{"CommandLine":"docker ps"}}}' | AGY_NO_USERNS_FILE="$NO_USERNS" "$GUARD_BIN" 2>/dev/null || true)
+out=$(printf '%s' '{"hookEventName":"PreToolUse","toolCall":{"id":"d6","name":"write_file","args":{"Path":"/root/.ssh/authorized_keys"}}}' | AGY_NO_USERNS_FILE="$NO_USERNS" "$GUARD_BIN" --selftest 2>/dev/null || true)
+printf '%s' "$out" | jq -e '.decision == "force_ask"' >/dev/null 2>&1 || { fail "gemini-guard self-test: credential file edit did not force_ask ($out)"; guard_ok=false; }
+
+out=$(printf '%s' '{"hookEventName":"PreToolUse","toolCall":{"id":"d7","name":"run_command","args":{"CommandLine":"docker ps"}}}' | AGY_NO_USERNS_FILE="$NO_USERNS" "$GUARD_BIN" --selftest 2>/dev/null || true)
 if [ -f "$NO_USERNS" ]; then
   printf '%s' "$out" | jq -e '.decision == "allow" and .overwrite.BypassSandbox == true' >/dev/null 2>&1 || { fail "gemini-guard self-test: docker ps allow/BypassSandbox failed ($out)"; guard_ok=false; }
 else
   printf '%s' "$out" | jq -e '.decision == "allow"' >/dev/null 2>&1 || { fail "gemini-guard self-test: docker ps not allowed ($out)"; guard_ok=false; }
 fi
-[ "$guard_ok" = true ] && ok "gemini-guard dry-run self-test: 6/6 checks passed (deny, force_ask, rules-protect, fail-safe, redirect, allow)"
+[ "$guard_ok" = true ] && ok "gemini-guard dry-run self-test: 7/7 checks passed (deny, force_ask, rules-protect, fail-safe, redirect, creds, allow)"
 
 # 8. Process healthcheck (live mode only)
 if [ "$CI_MODE" = false ] && [ -x "$BIN_DIR/healthcheck" ]; then

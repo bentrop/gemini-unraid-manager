@@ -1,0 +1,44 @@
+# Changelog
+
+All notable changes to `gemini-unraid-manager` are documented here.
+
+## 0.5.0-rc.1 (2026-12-10)
+
+Release candidate prepared for multi-week Unraid soak testing ahead of Community Applications submission.
+
+- **Guard & audit polish:**
+  - Added credential/auth file protection (`force_ask`/`ask`) in `gemini-guard` for both file-mutating tools and shell writes targeting `~/.ssh/*`, `~/.git-credentials`, `~/.gitconfig`, `~/.netrc`, `~/.config/gh/*`, and `~/.docker/config.json`.
+  - Added unspoofable `gemini-guard --selftest` mode used by `doctor` so self-tests never emit fake attack alerts into Docker logs or Unraid syslog.
+- **Prompt-budget eval & live reload:**
+  - Fixed `tests/prompt-budget.sh` to handle object entries in `agy`'s `denied_actions` JSON and report `command` vs `read_file` prompts separately (`--strict` fails on read prompts too).
+  - Packaged `tests/prompt-budget.sh` into the image (`/usr/local/share/gemini-unraid-manager/tests/prompt-budget.sh`) with `doctor --prompt-budget` and `gemini-config eval` entry points.
+  - Added `"reloading"` state tracking in `agy-remote-daemon` on `SIGHUP` so `doctor` waits briefly instead of issuing a false warning right after `gemini-config add-allow`.
+- **Reproducible image & operational hardening:**
+  - Pinned `@google/gemini-cli` (`0.73.0`) and SHA-512-verified Antigravity CLI (`1.5.28`) in `Dockerfile`, cleaned build caches, and kept `AGY_CLI_DISABLE_AUTO_UPDATE=true`.
+  - Added rolling 3-backup rotation (`.bak`, `.bak.1`, `.bak.2`) for settings and hooks edits in `entrypoint.sh` and `gemini-config`.
+  - Added upgrade-path tests (fresh, v0.2.x, v0.3.x) and a fuzz test over every shipped `command(...)` allow rule with redirects and pipes.
+- **Community Applications readiness & docs:**
+  - Added `ca_profile.xml` and standard `templates/` directory (synchronized with root `unraid-template*.xml` via CI).
+  - Tightened `README.md`, added `CHANGELOG.md`, removed stale beta-only upgrade footnotes, and expanded CA & pre-release checklists.
+
+## 0.4.0-beta.1 (2026-12-10)
+
+- **Security (high priority):** `gemini-guard` now forces an approval prompt on output redirections (`>`, `>>`, `&>`, `2>`, `>|`, `<>`, `>(...)`, `tee`, `sponge`, `dd of=`) outside `/dev/null` and `realpath`-verified `/tmp/` paths, plus red-team hardening (`eval`, ANSI-C `$'\x..'`, `perl`/`ruby`/`php`/`lua`/`awk`/heredoc interpreters, `/tmp/` script execution, `find -delete`/`-exec`, `xargs`, `git --output`/`-c`/`--ext-diff`, `dmesg -c`, `docker exec`, expanded `DOCKER_HOSTY`, `.gemini`/`/etc/ld.so.preload`/`~/.jq`/`~/.bashrc` protection, `bash -p` + fixed `PATH`/`HOME`/`MOUNTINFO`).
+- **Upstream parity:** Added full audit stack (`gemini-audit`, `guardian-audit` → Unraid syslog, `guardian-watch` 60 s integrity monitor, 3-socket guardian `healthcheck`, `AUDIT_LOG` env switch), expanded disk-wipe & partition-editor block tier (`blkdiscard`, `mkswap`, `badblocks -w`, `nvme`, `hdparm`, `sg_format`/`sg_sanitize`, `cryptsetup`, `sgdisk -o/--clear`, `parted`, `sfdisk`/`fdisk`/`gdisk`, `zfs destroy -r` on whole pools), and always-ask rules for plugins/packages, SMART/`hdparm` settings, and `/proc/<pid>/root`.
+- **Usability & ops:** `gemini-config` `allow-list` (flags dangerous broad rules), `remove-allow`, `reset-allow`, and `SIGHUP` live reload of Remote Control; `logs --grep <regex> -i`; `df -hT` disk/flash usage in `host-scan.sh` / `host-status`; expanded `doctor` (generated `GEMINI.md` bytes, expired login detection, live Docker liveness, disk free space, appdata usage, broad allowlist check, audit status); disabled `agy` background auto-updates (`AGY_CLI_DISABLE_AUTO_UPDATE=true`); expanded safe read-only allowlist and added `tests/prompt-budget.sh`.
+
+## 0.3.0-beta.1 – 0.3.0-beta.3 (2026-12-09 – 2026-12-10)
+
+- Guided 3-step Console sign-in card with QR code (`qrencode`), direct auth-code paste, and instant `SIGUSR1` Remote Control wake-up.
+- Fast-path non-blocking boot (`generate-gemini-md.sh --quick` + `flock`) and parallelized `host-scan.sh`.
+- Added `doctor`, `gemini-config`, 4 shipped Unraid Agent Skills, WebUI link, distinct guardian icon (`assets/icon-guardian.png`), ASCII log dividers, skill `read_file` allow rules, and `base.md` prompt-hygiene + repo-freshness rules.
+
+## 0.2.0-beta.1 – 0.2.0-beta.5 (2026-12-09)
+
+- Ported upstream guardian companion mode (`gemini-unraid-manager-guardian`, `wollomatic/socket-proxy`, `host-status`, proxy-aware `logs` and `host`).
+- Switched `agy` default `toolPermission` to `request-review` with sparse-persistence-safe settings merge and Docker user-namespace sandbox bypass (`agentMode: ""` + `BypassSandbox`).
+- Added persistent named Remote Control daemon (`agy-remote-daemon`), global `~/.gemini/config/GEMINI.md` symlink, `/workspace/ENVIRONMENT.md` split for 24 KB rule-cap headroom, hardened `healthcheck`, and `GEMINI_DIR=/root/.gemini`.
+
+## 0.1.0-beta.1 – 0.1.0-beta.3 (2026-12-08)
+
+- Initial port of `mygrexit/claude-unraid-manager` supporting both Antigravity CLI (`agy`, default) and Gemini CLI (`@google/gemini-cli`), `xdg-open` OAuth URL capture, automatic Remote Control, Policy Engine defaults, dual-protocol `gemini-guard`, and persistent `tmux` session.

@@ -4,110 +4,98 @@
 
 <h1 align="center">Gemini Unraid Manager</h1>
 
-[Antigravity CLI (`agy`)](https://antigravity.google) or [Gemini CLI (`gemini`)](https://github.com/google-gemini/gemini-cli) set up as an **Unraid administrator**: an always-on container that looks after your containers, storage, VMs, plugins, and configuration from **your browser or phone** ([antigravity.google.com](https://antigravity.google.com)), the **Unraid web console**, or **SSH**. Switch between `agy` (default) and `gemini` at any time via `AGENT_CLI=agy|gemini`. It asks before it acts, as long as you keep permission prompts on and read them.
+An **unofficial community Unraid container** running Google's [Antigravity CLI (`agy`)](https://antigravity.google) or [Gemini CLI (`gemini`)](https://github.com/google-gemini/gemini-cli) as an interactive **Unraid system administrator** — reachable from your **browser or phone** ([antigravity.google.com](https://antigravity.google.com)), the **Unraid web console**, or **SSH**. Switch CLIs anytime via `AGENT_CLI=agy|gemini`.
 
-Ported from [mygrexit/claude-unraid-manager](https://github.com/mygrexit/claude-unraid-manager).
+Ported from [mygrexit/claude-unraid-manager](https://github.com/mygrexit/claude-unraid-manager) (socket proxy design and initial version by drxen00).
 
-> ⚠️ **For experienced Unraid users only.** An AI agent on your server can do serious damage. If you would not do the same work yourself on the Unraid command line, this is not for you. Read [Security](docs/security.md) and the [Disclaimer](#disclaimer), and keep backups.
+> ⚠️ **For experienced Unraid users only.** An AI agent on your server can do serious damage. If you would not run the same commands yourself on the Unraid CLI, stop here. Keep backups, read every approval prompt, and review [docs/security.md](docs/security.md).
 
-On every start it scans your server (pools, array, SMART, containers, VMs, plugins, User Scripts, shares, network) and writes `/workspace/GEMINI.md`, so the agent starts with a picture of *your* server and the rules for working on it.
+---
 
-## Two Ways to Run It
+## Safety Model in 5 Lines
 
-| | **With the guardian** *(default)* | **Full access** *(opt-in)* |
-|---|---|---|
-| **Apps** | `gemini-unraid-manager` + `gemini-unraid-manager-guardian` | `gemini-unraid-manager` only |
-| **Docker** | List, logs, stats, start, stop, restart; everything else refused, including `docker inspect` (shows passwords) | Everything |
-| **Host** | Read-only overview via `host-status` (system, SMART, ZFS, btrfs, array, VMs, plugins, network) | Any command through `host …` (as root) |
-| **Boundary** | The guardian, a separate container; the agent never holds the raw Docker socket | None: the Docker socket is root on the host |
+1. **Guardian by default:** `gemini-unraid-manager-guardian` holds the Docker socket and only permits container list, logs, stats, top, start, stop, restart, and a fixed read-only `host-status` scan (`exec`, `create`, `rm`, and `inspect` are refused outside the container).
+2. **Read-only defaults:** `/boot` is mounted read-only (`/host/boot:ro`), no user shares are mounted, and `agy` runs in `request-review` mode.
+3. **Hard guardrails (`gemini-guard`):** Blocks disk formatting, wipes, new partition tables, mount-root deletion, and guardrail/audit tampering; forces an explicit approval prompt on output redirections to files, credential/SSH edits, plugins, SMART changes, network tools, and edits to its own rules.
+4. **Tamper-evident audit log (`gemini-audit`):** Every tool call logs one secret-redacted line to Docker Logs — and, behind the guardian, to the guardian's log and the **Unraid syslog**, paired with a 60-second integrity watcher (`guardian-watch`).
+5. **Opt-in full access:** Mounting `/var/run/docker.sock` directly unlocks `host ...` commands and full Docker access, which is **root-equivalent on the host** (guardrails reduce accidents, not a security boundary).
 
-The guardian is the same image running in a second container (`--network none`, rules built into the image, Docker filter running without capabilities). Details: **[docs/security.md](docs/security.md#guardian)**.
+---
 
-## What This Is For
+## Install on Unraid
 
-An **interactive admin assistant** with you in the loop — *"Plex won't start, find out why"*, *"what is filling up the cache pool?"*, *"check ZFS pool health and SMART status"*, *"help me set up a container for X"* — from your browser/phone via Remote Control, the Unraid console, or SSH. It is **not** a monitoring tool, **not** an autonomous operator, and **not** a coding environment.
+### Option A: Unraid XML Templates (Community Applications layout)
 
-## Quick Start
+1. Install **`gemini-unraid-manager-guardian`** from [templates/gemini-unraid-manager-guardian.xml](templates/gemini-unraid-manager-guardian.xml), enable **Autostart**, and drag it **above** `gemini-unraid-manager` in the Docker tab.
+2. Install **`gemini-unraid-manager`** from [templates/gemini-unraid-manager.xml](templates/gemini-unraid-manager.xml). Adjust the two appdata paths if yours is not `/mnt/user/appdata`.
 
-Full step-by-step walkthrough: **[docs/getting-started.md](docs/getting-started.md)**.
-
-### Option A: Unraid Compose Manager Plus (recommended)
+### Option B: Unraid Compose Manager Plus
 
 1. **Docker** tab → **Compose** → **Add New Stack** → name it `gemini-unraid-manager`.
-2. **Edit Stack** → **Compose File** → paste [compose.yaml](compose.yaml) (includes both the guardian and manager services, safe read-only defaults, and resource limits).
-3. Review `AGENT_CLI` (`agy` default, or `gemini`), `TZ`, and the appdata paths (`/mnt/user/appdata/...`).
-4. Click **Save Changes**, then **Compose Up**.
-5. Open `gemini-unraid-manager` → **Console** to complete the one-time Google sign-in (below).
+2. Paste [compose.yaml](compose.yaml) (includes both guardian and manager, safe read-only defaults, `AUDIT_LOG=true`, and resource limits), adjust `TZ` / appdata paths, click **Save Changes** → **Compose Up**.
 
-### Option B: Unraid Docker XML templates
+---
 
-1. Install **`gemini-unraid-manager-guardian`** from [unraid-template-guardian.xml](unraid-template-guardian.xml) first, enable autostart, and drag it **above** `gemini-unraid-manager` in the Docker tab (boot start order).
-2. Install **`gemini-unraid-manager`** from [unraid-template.xml](unraid-template.xml). Adjust the two appdata paths if yours is not `/mnt/user/appdata`.
-3. Open **Console** to complete the one-time sign-in.
+## First-Time Sign-In & First Conversation
 
-## Usage
+*(Skip sign-in if you set `GEMINI_API_KEY` or Vertex AI variables.)*
 
-### 1. First-time sign-in (once)
+1. Open **Docker** tab → `gemini-unraid-manager` → **Console**.
+2. Before `tmux` attaches, the plain terminal shows a **guided 3-step sign-in card** with a single-line clickable Google Sign-In URL (and a QR code on larger terminals; also printed in **Docker → Logs** and `gemini-login --url`).
+3. Open the URL in any browser, sign in with your Google account, copy the authorization code, and **paste it right at the Console prompt** + press **Enter**.
+4. Start your first conversation: *"Give me a short health overview of this server."*
 
-Skip this if you set `GEMINI_API_KEY` or Vertex AI variables.
+Credentials persist in `/root/.gemini/` across restarts and updates.
 
-1. In Unraid's **Docker** tab, click `gemini-unraid-manager` → **Console**.
-2. Before `tmux` attaches, the plain terminal shows a **guided 3-step sign-in card** with a clean, single-line clickable Google Sign-In URL (plus a scannable QR code on larger terminals, also written to **Docker → Logs** and `gemini-login --url`).
-3. Open that URL in any browser, sign in with your Google account, and copy the authorization code.
-4. Paste the authorization code **right at the Console prompt** and press **Enter** — it forwards the code to `agy`, wakes the Remote Control daemon immediately, and attaches you to the session.
+---
 
-Credentials persist in appdata (`/root/.gemini/`) across restarts and image updates.
+## Remote Control vs. Console
 
-### 2. Connect day-to-day
+| | **Browser / Phone (Remote Control, default)** | **Unraid Console / SSH (`tmux`)** |
+|---|---|---|
+| **How to open** | Click **WebUI** (`https://antigravity.google.com`) and select `gemini-unraid-manager` | Docker tab → **Console**, or `ssh -t root@<ip> docker exec -it gemini-unraid-manager bash` |
+| **Session model** | Persistent named headless daemon (`REMOTE_CONTROL_MODE=daemon`); supports multiple browser chats (keep at most **one** making changes at a time) | Persistent `tmux` session (`Ctrl-b` then `d` detaches without stopping; hold **Shift** + drag to copy) |
+| **Shared config** | Both share `/workspace`, `GEMINI.md`, `ENVIRONMENT.md`, skills, `settings.json`, `gemini-guard`, and `gemini-audit` | Same |
+| **Mobile push alerts** | Add `antigravity.google.com` to your home screen as a PWA (`gemini-config remote-qr`) | — |
 
-- **Browser or phone (Remote Control, default with `AGENT_CLI=agy`):** Click **WebUI** on `gemini-unraid-manager` in Unraid's Docker tab (or open **[https://antigravity.google.com](https://antigravity.google.com)**) signed into the same Google account and pick `gemini-unraid-manager` (or your `REMOTE_CONTROL_NAME`) in the instance switcher. Runs as a supervised persistent daemon (`REMOTE_CONTROL_MODE=daemon`, default) so the instance keeps one stable name across restarts. On mobile, add `antigravity.google.com` to your home screen as a **PWA** for push notifications when an action awaits approval (`gemini-config remote-qr` prints a scannable phone QR code). (Set `REMOTE_CONTROL=false` or `REMOTE_CONTROL_NAME=off` to disable.)
-- **Unraid Web Console:** **Docker** tab → `gemini-unraid-manager` → **Console** (`Ctrl-b` then `d` detaches without stopping the agent; hold **Shift** while dragging to copy text; a subtle bottom status bar reminds you of the shortcuts).
-- **Self-check & settings helpers:** Detach (`Ctrl-b` `d`) and run `doctor` for a full health & guard self-check, or `gemini-config` for an interactive configuration menu.
-- **SSH / host shortcut:** `ssh -t root@<unraid-ip> docker exec -it gemini-unraid-manager bash` (or install the one-word `gemini-unraid` shortcut — see [docs/usage.md](docs/usage.md)).
+Detach (`Ctrl-b` `d`) anytime to run **`doctor`** (full health & guard check) or **`gemini-config`** (manage allowlist, undo a wrong *"Always allow"*, change modes, run the read-only prompt-budget eval).
 
-### 3. Switching between Guardian and Full Access
+---
 
-#### Switching an existing install to the guardian
+## Switching Guardian ↔ Full Access (Raw Docker Socket)
 
-Existing installs with `/var/run/docker.sock` keep working in **full access** mode after updating. To switch to the guardian:
+- **Switch to Guardian (safer default):** Install/start `gemini-unraid-manager-guardian`, remove `/var/run/docker.sock` from `gemini-unraid-manager`, and mount `/var/run/gemini-guardian` → `/run/guardian` (read-only).
+- **Switch to Full Access (raw socket, root-equivalent):** Remove the guardian service/mount and mount `/var/run/docker.sock` → `/var/run/docker.sock` (read/write). Existing raw-socket installs stay in full-access mode automatically across upgrades.
 
-- **Compose Manager Plus:** Update your stack to match [compose.yaml](compose.yaml) (adds `gemini-unraid-manager-guardian` and swaps `/var/run/docker.sock` for `/var/run/gemini-guardian:/run/guardian:ro`), then **Update Stack**.
-- **XML templates:** Install `gemini-unraid-manager-guardian` (autostart on, above `gemini-unraid-manager`), then edit `gemini-unraid-manager`: remove `/var/run/docker.sock` and add host `/var/run/gemini-guardian` → container `/run/guardian` (read-only).
+---
 
-The startup log then prints `Docker: through the guardian's filter`. Login, settings, history, and your `## Custom` section stay intact.
+## Audit Log Location
 
-#### Full access instead (no guardian)
+- **Behind the guardian:** Guardian **Docker → Logs** (`audit ...`) **and** Unraid **Tools → System Log** (syslog tag `gemini-audit`), plus the manager's own Docker Logs.
+- **Full-access (raw socket) mode:** Manager **Docker → Logs** (`gemini-audit ...`).
+- **Turn off:** Set `AUDIT_LOG=false` in the template or `compose.yaml` (container start/stop notices still log that auditing is off).
 
-To give the agent the raw Docker socket (`host …` commands and full container management, root-equivalent on the host):
+---
 
-- **Compose Manager Plus:** Remove the `gemini-unraid-manager-guardian` service and swap `/var/run/gemini-guardian:/run/guardian:ro` for `/var/run/docker.sock:/var/run/docker.sock:rw`.
-- **XML template:** Remove the `/run/guardian` path and add host `/var/run/docker.sock` → container `/var/run/docker.sock` (read/write).
+## Updating & Uninstalling
 
-The startup log then prints `Docker: raw socket mounted`.
+- **Update:** Click **Update Stack** (Compose Manager Plus) or **Force Update** on both containers (XML templates). Login, settings, history, and `## Custom` in `/workspace/GEMINI.md` persist. Run `docker exec gemini-unraid-manager gemini-config add-allow` after an update to pick up any newly shipped read-only allow rules and live-reload Remote Control.
+- **Uninstall (complete cleanup):** Stop and remove both containers (or the Compose stack), then delete your appdata folders (`/mnt/user/appdata/gemini-unraid-manager/home` and `/mnt/user/appdata/gemini-unraid-manager/workspace`). `/var/run/gemini-guardian` lives in RAM and disappears on stop/reboot.
 
-### 4. Updating
-
-- **Compose Manager Plus:** Click **Update Stack** (or **Compose Pull** → **Compose Up**). Clicking *Compose Up* alone reuses the old local `:beta` image.
-- **XML templates:** Click **Force Update** (or **Apply Update**) on both `gemini-unraid-manager-guardian` and `gemini-unraid-manager` (they share the same image).
+---
 
 ## Documentation
 
-- **[docs/getting-started.md](docs/getting-started.md)** — step-by-step installation, first-time login, Remote Control, updating, and troubleshooting
-- **[docs/usage.md](docs/usage.md)** — connecting, `gemini-unraid` host command, detached-shell helpers (`host-status`, `logs`, `gemini-login`), `AGENT_CLI=agy|gemini` comparison, environment variables, local builds
-- **[docs/security.md](docs/security.md)** — guardian architecture, access control, `agy` `toolPermission` modes, `gemini-guard` tiers & interactive self-test, prompt injection
-- **[docs/ca-readiness.md](docs/ca-readiness.md)** — Community Applications submission checklist
-- **[docs/hardening-ideas.md](docs/hardening-ideas.md)** — future hardening backlog
+- **[docs/getting-started.md](docs/getting-started.md)** — full walkthrough, understanding approval prompts ("Always allow" warning), and troubleshooting
+- **[docs/usage.md](docs/usage.md)** — Remote Control modes, `gemini-unraid` host shortcut, detached-shell commands (`doctor`, `gemini-config`, `logs --grep`, `host-status`), `AGENT_CLI=agy|gemini`, environment variables, local builds
+- **[docs/security.md](docs/security.md)** — guardian proxy rules, `gemini-audit` & `guardian-watch`, `agy` permission modes, `gemini-guard` tiers & safe self-test
+- **[CHANGELOG.md](CHANGELOG.md)** — version-by-version release history
+- **[docs/ca-readiness.md](docs/ca-readiness.md)** & **[docs/release-checklist.md](docs/release-checklist.md)** — Community Applications checklist & release process
 
-## Disclaimer
+---
 
-**This tool gives an AI model access to your Unraid server.** You are responsible for what the agent does on your system. Review every action before confirming, start with the guardian and read-only access, and keep backups. This project is not affiliated with or endorsed by Lime Technology (Unraid) or Google.
+## Disclaimer, Attribution & License
 
-Provided as-is under the [MIT license](LICENSE), without warranty of any kind.
+**Unofficial community application.** This project is **not affiliated with, sponsored by, or endorsed by Google LLC** (Antigravity / Gemini) **or Lime Technology, Inc.** (Unraid). All icons in `assets/` are custom community artwork. You are solely responsible for actions taken on your server.
 
-## Credits
-
-Ported from [claude-unraid-manager](https://github.com/mygrexit/claude-unraid-manager) by mygrexit (socket proxy idea and first version by drxen00).
-
-## License
-
-[MIT](LICENSE)
+Ported from [mygrexit/claude-unraid-manager](https://github.com/mygrexit/claude-unraid-manager) by **mygrexit** (socket proxy idea and first version by **drxen00**). Licensed under the **[MIT License](LICENSE)**.

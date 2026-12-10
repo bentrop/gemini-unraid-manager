@@ -1,0 +1,89 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>gemini-unraid-manager</Name>
+  <Repository>ghcr.io/bentrop/gemini-unraid-manager:beta</Repository>
+  <Beta>true</Beta>
+  <Registry>https://github.com/bentrop/gemini-unraid-manager/pkgs/container/gemini-unraid-manager</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>bash</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/bentrop/gemini-unraid-manager/issues</Support>
+  <Project>https://github.com/bentrop/gemini-unraid-manager</Project>
+  <ReadMe>https://github.com/bentrop/gemini-unraid-manager#readme</ReadMe>
+  <License>MIT</License>
+  <Overview>**Unofficial community app — for experienced Unraid users only.** An AI agent on your server can do serious damage. If you would not do the same work yourself on the Unraid command line, do not install this. Keep backups.
+
+Runs Google's Antigravity CLI (`agy`, default) or Gemini CLI (`@google/gemini-cli`) as an interactive Unraid administrator from your browser or phone (https://antigravity.google.com), the Unraid web console, or SSH. Switch between `agy` and `gemini` anytime via `AGENT_CLI`. It asks before it acts, as long as you keep permission prompts on and read them.
+
+**What it does**
+- Scans your server on start (pools, array, SMART, disk/flash usage, containers, VMs, plugins, shares, network) and writes GEMINI.md + ENVIRONMENT.md so the agent knows your system.
+- Reaches Docker through the guardian companion container by default: list, logs, stats, start, stop, restart, plus read-only `host-status`. Everything else is refused, including container inspect (which shows passwords).
+- Starts Antigravity Remote Control automatically (`REMOTE_CONTROL=true`) with one persistent instance name at https://antigravity.google.com (installable as a mobile PWA with push notifications).
+- Boot drive read-only, no user shares mounted. More access only if you opt in.
+- Risky commands (output redirects to files, credential/SSH edits, plugins, SMART changes, edits to own rules) always ask with a plain-English `gemini-guard:` reason; disk formatting, wipes, new partition tables, and guardrail/audit tampering are blocked outright.
+- Every tool call is recorded in a secret-redacted audit log (Docker logs, plus guardian log and Unraid syslog behind the guardian), switchable via `AUDIT_LOG=false`.
+
+**Setup**
+1. Install gemini-unraid-manager-guardian first, enable Autostart, and drag it above this container in the Docker tab.
+2. Apply this template. Adjust the two appdata paths if yours is not /mnt/user/appdata.
+3. Docker tab -&gt; this container -&gt; Console: a guided 3-step sign-in card prints a single-line clickable Google Sign-In URL (plus QR on larger terminals; also in Docker Logs). Open it in any browser, sign in, copy the code, and paste it directly at the Console prompt (or set `GEMINI_API_KEY`). `Ctrl-b` then `d` detaches while keeping it running.
+4. Browser/phone: click WebUI (https://antigravity.google.com) and select `gemini-unraid-manager`.
+Guide: https://github.com/bentrop/gemini-unraid-manager/blob/main/docs/getting-started.md
+
+**Full access instead (no guardian)**
+Remove the Guardian path and add a path `/var/run/docker.sock` -&gt; `/var/run/docker.sock`, read/write. The agent can then run any Docker command and any `host ...` command as root. The guard rails reduce accidents, but they are not a security boundary.
+
+**Disclaimer &amp; Credits**
+Unofficial community port of mygrexit/claude-unraid-manager (socket proxy idea and first version by drxen00). Needs a Google account (works with personal Google AI Pro/Ultra via `agy`), a Gemini API key, or Vertex AI credentials. Not affiliated with or endorsed by Google LLC or Lime Technology (Unraid). Uses custom community artwork. Provided under the MIT license; the author accepts no liability for data loss or misconfiguration.</Overview>
+  <Changes>
+### 0.5.0-rc.1
+- Guard &amp; audit polish: added credential/auth file protection (~/.ssh, ~/.git-credentials, ~/.gitconfig, ~/.netrc, ~/.config/gh, ~/.docker/config.json) for both file tools and shell writes; added unspoofable `gemini-guard --selftest` flag so `doctor` never writes fake attack lines to Docker logs or Unraid syslog.
+- Prompt-budget eval &amp; live reload: fixed object `.denied_actions` parsing in `tests/prompt-budget.sh`, split command vs read_file counts, baked the eval into the image (`doctor --prompt-budget` and `gemini-config eval`), and made `doctor` wait briefly during Remote Control `SIGHUP` reloads instead of printing a false warning.
+- Image reproducibility &amp; ops: pinned `@google/gemini-cli` (0.73.0) and SHA-512-verified `agy` (1.5.28) in `Dockerfile`, cleaned build caches, added 3-file rolling backup rotation for settings/hooks, and added upgrade-path &amp; shipped-allowlist fuzz tests.
+- Community Applications readiness: added `ca_profile.xml`, standard `templates/` layout, `CHANGELOG.md`, and tightened `README.md`.
+
+### 0.4.0-beta.1
+- Security (high priority): gemini-guard now forces an approval prompt on output redirections (&gt;, &gt;&gt;, &amp;&gt;, 2&gt;, &gt;|, &lt;&gt;, tee, sponge, dd of=) outside /dev/null and verified non-symlink /tmp/ paths, plus red-team hardening (eval, ANSI-C escapes, perl/ruby/php/awk/heredoc interpreters, /tmp/ script execution, find -delete/-exec, xargs, git --output/-c, dmesg -c, docker exec, expanded host-mount checks, bash -p + fixed PATH/HOME/MOUNTINFO).
+- Upstream parity: added full audit log (gemini-audit + guardian audit.sock -&gt; Unraid syslog + guardian-watch 60 s integrity monitor, switchable via AUDIT_LOG=true|false), expanded disk-wipe and partition-editor block rules, and always-ask rules for plugins/packages, SMART/hdparm setting changes, and /proc/PID/root writes.
+- Usability and ops: gemini-config allow-list/remove-allow/reset-allow with SIGHUP live reload of Remote Control; logs --grep -i; host-status df usage; expanded doctor checks; disabled agy background self-updates (AGY_CLI_DISABLE_AUTO_UPDATE=true).
+
+### 0.3.0-beta.1 - 0.3.0-beta.3
+- Guided 3-step Console onboarding with QR code and direct auth-code paste, fast-path non-blocking boot, parallelized host scan, doctor self-check, gemini-config helper, 4 shipped Unraid Agent Skills, WebUI link, and skill read-file allow rules.
+
+### 0.2.0-beta.1 - 0.2.0-beta.5
+- Ported guardian companion mode, persistent named Remote Control daemon, global GEMINI.md symlink, ENVIRONMENT.md split, Docker sandbox bypass, and hardened healthcheck.
+
+Full changelog: https://github.com/bentrop/gemini-unraid-manager/blob/main/CHANGELOG.md
+</Changes>
+  <Category>Tools:System</Category>
+  <WebUI>https://antigravity.google.com</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/bentrop/gemini-unraid-manager/main/templates/gemini-unraid-manager.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/bentrop/gemini-unraid-manager/main/assets/icon.png</Icon>
+  <ExtraParams>--hostname gemini-unraid-manager --memory 6g --pids-limit 2048</ExtraParams>
+  <DonateText/>
+  <DonateLink/>
+  <Requires>A Google account (or Gemini API key / Vertex AI credentials), and gemini-unraid-manager-guardian (or the raw Docker socket for full access). For experienced Unraid users only.</Requires>
+  <Config Name="Data (login, settings, history)" Target="/root" Default="/mnt/user/appdata/gemini-unraid-manager/home" Mode="rw" Description="Persisted home directory. Holds .gemini/ (settings, policies, hooks, OAuth credentials, session history). Must survive container rebuilds. A cache-only (exclusive) appdata share avoids FUSE overhead for small writes." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/gemini-unraid-manager/home</Config>
+  <Config Name="Workspace" Target="/workspace" Default="/mnt/user/appdata/gemini-unraid-manager/workspace" Mode="rw" Description="Working directory. GEMINI.md and ENVIRONMENT.md are auto-generated here on every start; your Custom section at the end of GEMINI.md is kept." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/gemini-unraid-manager/workspace</Config>
+  <Config Name="Guardian" Target="/run/guardian" Default="/var/run/gemini-guardian" Mode="ro" Description="The guardian's sockets (filtered Docker, host scan, audit log). Install gemini-unraid-manager-guardian first. For full access, remove this path and mount /var/run/docker.sock instead." Type="Path" Display="always" Required="true" Mask="false">/var/run/gemini-guardian</Config>
+  <Config Name="Unraid Boot Config" Target="/host/boot" Default="/boot" Mode="ro" Description="Read-only: view plugins, templates, share configs, startup script. Change to rw to let the agent modify Unraid configuration; commands and file writes touching the flash drive then ask first." Type="Path" Display="always" Required="false" Mask="false">/boot</Config>
+  <Config Name="Agent CLI" Target="AGENT_CLI" Default="agy" Mode="" Description="Which CLI runs inside tmux: 'agy' (Antigravity CLI, default — supports Google AI Pro/Ultra sign-in and Remote Control) or 'gemini' (@google/gemini-cli — for GEMINI_API_KEY, Vertex AI, or Enterprise). Both share GEMINI.md, gemini-guard, and gemini-audit." Type="Variable" Display="always" Required="true" Mask="false">agy</Config>
+  <Config Name="Remote Control" Target="REMOTE_CONTROL" Default="true" Mode="" Description="Start Antigravity Remote Control automatically (access from any browser or phone at https://antigravity.google.com). Set to false to disable. Only applies to AGENT_CLI=agy." Type="Variable" Display="always" Required="false" Mask="false">true</Config>
+  <Config Name="Remote Control Name" Target="REMOTE_CONTROL_NAME" Default="" Mode="" Description="Persistent instance name shown in https://antigravity.google.com (daemon mode). Empty = container hostname, 'off' = disabled." Type="Variable" Display="always" Required="false" Mask="false"></Config>
+  <Config Name="Remote Control Mode" Target="REMOTE_CONTROL_MODE" Default="daemon" Mode="" Description="'daemon' (default): keeps one persistent instance name via agy remote-control start --name. 'interactive' (or 'attach'): mirrors the live tmux pane via agy --remote-control (generates a fresh random two-word suffix per restart)." Type="Variable" Display="advanced" Required="false" Mask="false">daemon</Config>
+  <Config Name="Timezone" Target="TZ" Default="UTC" Mode="" Description="Your timezone (e.g. America/New_York, Europe/Berlin)." Type="Variable" Display="always" Required="false" Mask="false">UTC</Config>
+  <Config Name="Language" Target="GEMINI_LANG" Default="" Mode="" Description="Language for answers and permission explanations (e.g. de, fr, es, nl). Empty = English." Type="Variable" Display="always" Required="false" Mask="false"></Config>
+  <Config Name="Gemini API Key" Target="GEMINI_API_KEY" Default="" Mode="" Description="Optional. Leave empty to log in with a Google account (OAuth) from the Console. Set it to bill usage to a Google AI Studio API key instead." Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="Vertex AI: Use Vertex AI" Target="GOOGLE_GENAI_USE_VERTEXAI" Default="" Mode="" Description="Optional. Set to 'true' to authenticate via Google Cloud Vertex AI instead of OAuth or GEMINI_API_KEY." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Vertex AI: GCP Project ID" Target="GOOGLE_CLOUD_PROJECT" Default="" Mode="" Description="Optional. Google Cloud project ID when GOOGLE_GENAI_USE_VERTEXAI=true." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Vertex AI: GCP Location" Target="GOOGLE_CLOUD_LOCATION" Default="" Mode="" Description="Optional. Google Cloud region for Vertex AI (e.g. us-central1, europe-west4, global)." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Vertex AI: Google API Key" Target="GOOGLE_API_KEY" Default="" Mode="" Description="Optional. Vertex AI Express Mode / Google API key (alternative to ADC service account credentials)." Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
+  <Config Name="Gemini Model" Target="GEMINI_MODEL" Default="" Mode="" Description="Optional. Override the default model (e.g. gemini-2.5-pro). Leave empty for the CLI default." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Audit Log" Target="AUDIT_LOG" Default="true" Mode="" Description="Record one secret-redacted line per tool call in Docker logs (and, behind the guardian, the guardian log and Unraid syslog). Set to false to switch off; each start then logs that it is off." Type="Variable" Display="advanced" Required="false" Mask="false">true</Config>
+  <Config Name="Resume Session" Target="CONTINUE" Default="true" Mode="" Description="Resume the last session on start (--continue for agy, --resume for gemini). Set to false to always start fresh." Type="Variable" Display="advanced" Required="false" Mask="false">true</Config>
+  <Config Name="tmux Session Name" Target="TMUX_SESSION" Default="main" Mode="" Description="Name of the persistent tmux session." Type="Variable" Display="advanced" Required="false" Mask="false">main</Config>
+  <Config Name="Host Helper Image" Target="HOST_HELPER_IMAGE" Default="alpine:3.21" Mode="" Description="Only used with the raw Docker socket mounted (full access): image for the short-lived helper container behind host commands. Behind the guardian it is not used." Type="Variable" Display="advanced" Required="false" Mask="false">alpine:3.21</Config>
+  <Config Name="Container App Data (optional)" Target="/appdata" Default="" Mode="ro" Description="Optional. Set to your appdata share (e.g. /mnt/user/appdata) so the agent can read other containers' configs and logs. Leave empty if not needed. Read-only recommended." Type="Path" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Example: a share (optional)" Target="/media" Default="" Mode="ro" Description="Just an example; leave empty if not needed. Set to one share the agent may look at (e.g. /mnt/user/Media). For more shares use 'Add another Path' with any container path outside /root. Read-only unless changes are needed." Type="Path" Display="advanced" Required="false" Mask="false"></Config>
+</Container>

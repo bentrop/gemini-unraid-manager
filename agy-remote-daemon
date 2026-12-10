@@ -67,6 +67,7 @@ wake_daemon() {
 }
 reload_daemon() {
   RELOAD_REQUESTED=true
+  set_status "reloading"
   if [ -n "$SLEEP_PID" ]; then kill -TERM "$SLEEP_PID" 2>/dev/null || true; fi
 }
 trap stop_daemon TERM INT
@@ -103,6 +104,7 @@ started_once=false
 while true; do
   if [ "$RELOAD_REQUESTED" = true ]; then
     RELOAD_REQUESTED=false
+    set_status "reloading"
     echo "Remote Control daemon reloading settings for '$NAME'..."
     terminate_serve
     sleep 0.3

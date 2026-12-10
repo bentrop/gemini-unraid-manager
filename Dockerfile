@@ -9,10 +9,14 @@ FROM ghcr.io/wollomatic/socket-proxy:1.14.0@sha256:b9e5b7e320287ea329229c9cbe9c2
 # Node.js is included for @google/gemini-cli and also enables `npx`-based MCP servers.
 FROM node:22-bookworm-slim
 
-# Defaults to latest for both CLIs; pass --build-arg to pin specific versions
-# (e.g. --build-arg GEMINI_CLI_VERSION=0.x.y --build-arg AGY_VERSION=1.x.y).
-ARG GEMINI_CLI_VERSION=latest
-ARG AGY_VERSION=""
+# Pinned CLI versions for reproducible builds (see docs/release-checklist.md to bump):
+#   npm view @google/gemini-cli version
+#   curl -fsSL https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json
+# Pass --build-arg AGY_URL="" to fetch the latest agy via install.sh instead.
+ARG GEMINI_CLI_VERSION=0.73.0
+ARG AGY_VERSION=1.5.28
+ARG AGY_URL=https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/linux-x64/cli_linux_x64.tar.gz
+ARG AGY_SHA512=011437903a2f6ecd91e7ad84730a8601429ae143efdbd3ffe1878147674bd5d083a692d6af5324dd85bb81806d7e78deacf0b97b2cb24e5a75711699597ebc11
 
 # Docker CLI only (Debian's docker.io would pull in dockerd, containerd, runc).
 # The real CLI sits behind a small wrapper (docker-wrapper → /usr/local/bin/docker)
@@ -23,20 +27,26 @@ COPY --from=socket-proxy /socket-proxy /usr/local/bin/socket-proxy
 RUN apt-get update && apt-get install -y --no-install-recommends \
       tini tmux git curl ca-certificates openssh-client \
       ripgrep jq procps socat unzip xz-utils qrencode \
-    && apt-get clean && rm -rf /var/lib/apt/lists/*
+    && apt-get clean && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
 
-# Install Gemini CLI (@google/gemini-cli)
-RUN npm install -g "@google/gemini-cli@${GEMINI_CLI_VERSION}" \
+# Install pinned Gemini CLI (@google/gemini-cli) and clear npm caches.
+RUN npm install -g --no-audit --no-fund "@google/gemini-cli@${GEMINI_CLI_VERSION}" \
     && npm cache clean --force \
+    && rm -rf /root/.npm /tmp/* \
     && gemini --version
 
-# Install Antigravity CLI (agy) into /opt/agy-install so the binary lives
-# outside /root (which Unraid bind-mounts at runtime) and expose it at /usr/local/bin/agy.
-RUN mkdir -p /opt/agy-install \
-    && if [ -n "$AGY_VERSION" ]; then \
-         curl -fsSL https://antigravity.google/cli/install.sh | HOME=/opt/agy-install AGY_VERSION="$AGY_VERSION" VERSION="$AGY_VERSION" bash; \
+# Install pinned, SHA-512-verified Antigravity CLI (agy) into /opt/agy-install
+# (outside /root, which Unraid bind-mounts at runtime) and link /usr/local/bin/agy.
+RUN mkdir -p /opt/agy-install/.local/bin \
+    && if [ -n "$AGY_URL" ]; then \
+         curl -fsSL -o /tmp/agy.tar.gz "$AGY_URL" \
+         && if [ -n "$AGY_SHA512" ]; then echo "${AGY_SHA512}  /tmp/agy.tar.gz" | sha512sum -c -; fi \
+         && tar -xzf /tmp/agy.tar.gz -C /tmp antigravity \
+         && install -m 0755 /tmp/antigravity /opt/agy-install/.local/bin/agy \
+         && rm -f /tmp/agy.tar.gz /tmp/antigravity; \
        else \
-         curl -fsSL https://antigravity.google/cli/install.sh | HOME=/opt/agy-install bash; \
+         curl -fsSL https://antigravity.google/cli/install.sh | HOME=/opt/agy-install bash \
+         && rm -rf /opt/agy-install/.cache; \
        fi \
     && AGY_BIN=$(find /opt/agy-install \( -type f -o -type l \) -name agy | head -1) \
     && test -n "$AGY_BIN" \
@@ -45,13 +55,15 @@ RUN mkdir -p /opt/agy-install \
     && ln -sf "$AGY_REAL" /usr/local/bin/agy \
     && agy --version
 
-# Ship the base GEMINI.md, snippets, host scan, skills, policies, agy configs, generator and helpers inside the image.
+# Ship the base GEMINI.md, snippets, host scan, skills, policies, agy configs, eval, generator and helpers inside the image.
 COPY gemini-md/            /usr/local/share/gemini-unraid-manager/gemini-md/
 COPY skills/               /usr/local/share/gemini-unraid-manager/skills/
 COPY host-scan.sh          /usr/local/share/gemini-unraid-manager/host-scan.sh
 COPY policies/             /usr/local/share/gemini-unraid-manager/policies/
 COPY agy/                  /usr/local/share/gemini-unraid-manager/agy/
 COPY tmux.conf             /usr/local/share/gemini-unraid-manager/tmux.conf
+COPY tests/prompt-budget.sh /usr/local/share/gemini-unraid-manager/tests/prompt-budget.sh
+RUN chmod +x /usr/local/share/gemini-unraid-manager/tests/prompt-budget.sh
 # Interactive shells (Console button, docker exec -it ... bash) attach to the
 # agent session. System-wide so it applies regardless of the persisted home.
 COPY bashrc                /usr/local/share/gemini-unraid-manager/bashrc
@@ -94,7 +106,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=300s --retries=3 \
   CMD ["/usr/local/bin/healthcheck"]
 
 LABEL org.opencontainers.image.source="https://github.com/bentrop/gemini-unraid-manager" \
-      org.opencontainers.image.description="Gemini CLI / Antigravity CLI as an Unraid system manager" \
+      org.opencontainers.image.description="Unofficial Unraid container running Antigravity CLI (agy) or Gemini CLI as an Unraid system manager" \
       org.opencontainers.image.licenses="MIT"
 
 # -s: tini registers as child subreaper. The guardian runs with --pid=host,

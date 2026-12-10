@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<CommunityApplications>
+  <Profile>
+    Open-source Unraid community templates maintained by bentrop under the MIT license.
+    Includes Gemini Unraid Manager and its Guardian companion (an unofficial community port of mygrexit/claude-unraid-manager; not affiliated with or endorsed by Google LLC or Lime Technology).
+    Report bugs, questions, and feature requests via the linked support thread or GitHub Issues.
+  </Profile>
+  <Icon>https://raw.githubusercontent.com/bentrop/gemini-unraid-manager/main/assets/icon.png</Icon>
+  <WebPage>https://github.com/bentrop/gemini-unraid-manager</WebPage>
+  <!-- Uncomment and set once the Unraid Forums support thread is created:
+  <Forum>https://forums.unraid.net/topic/YOUR-TOPIC-ID/</Forum>
+  -->
+</CommunityApplications>

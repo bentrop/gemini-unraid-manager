@@ -3,6 +3,7 @@
 #
 #   gemini-config                          interactive menu (TTY) or usage
 #   gemini-config doctor                   run the full doctor self-check
+#   gemini-config eval [--strict]          run the read-only prompt-budget eval
 #   gemini-config allow-list               list agy permissions.allow rules (flags risky ones)
 #   gemini-config add-allow                add any missing shipped read-only allow rules to agy
 #   gemini-config remove-allow <#|rule>    remove an allow rule by 1-based number or exact rule string
@@ -60,14 +61,24 @@ ensure_settings_file() {
   fi
 }
 
+# Keep a bounded ring of up to 3 backups (.bak, .bak.1, .bak.2) so users can
+# recover from recent edits without backup files piling up indefinitely.
+rotate_backup() {
+  local f="$1"
+  [ -f "$f" ] || return 0
+  [ -f "$f.bak.1" ] && mv -f "$f.bak.1" "$f.bak.2" 2>/dev/null || true
+  [ -f "$f.bak" ]   && mv -f "$f.bak"   "$f.bak.1" 2>/dev/null || true
+  cp -f "$f" "$f.bak" 2>/dev/null || true
+}
+
 atomic_replace_settings() {
   local tmp="$1"
   if [ ! -s "$tmp" ] || ! jq -e 'type == "object"' "$tmp" >/dev/null 2>&1; then
     rm -f "$tmp"
-    echo "Error: refusing to overwrite $AGY_SETTINGS with empty or invalid JSON (disk full?)." >&2
+    echo "Error: could not save $AGY_SETTINGS (invalid JSON or disk full); existing settings were left untouched." >&2
     return 1
   fi
-  cp "$AGY_SETTINGS" "$AGY_SETTINGS.bak" 2>/dev/null || true
+  rotate_backup "$AGY_SETTINGS"
   mv "$tmp" "$AGY_SETTINGS"
 }
 
@@ -84,6 +95,10 @@ reload_remote_daemon() {
 
 cmd_allow_list() {
   ensure_settings_file
+  if ! jq -e 'type == "object"' "$AGY_SETTINGS" >/dev/null 2>&1; then
+    echo "Error: $AGY_SETTINGS is not valid JSON. Fix or restore from $AGY_SETTINGS.bak before editing." >&2
+    return 1
+  fi
   local count idx=0 rule danger=0
   count=$(jq -r '(.permissions.allow // []) | length' "$AGY_SETTINGS")
   echo "agy permissions.allow ($count rules in $AGY_SETTINGS):"
@@ -246,7 +261,8 @@ interactive_menu() {
     echo "  6) Set agy toolPermission (currently: $(jq -r 'if has("toolPermission") then .toolPermission else "request-review" end' "$AGY_SETTINGS" 2>/dev/null || echo unknown))"
     echo "  7) Set agy agentMode (currently: $(jq -r 'if has("agentMode") then (if .agentMode == "" then "default" else .agentMode end) else "unset" end' "$AGY_SETTINGS" 2>/dev/null || echo unknown))"
     echo "  8) Refresh GEMINI.md & ENVIRONMENT.md now"
-    echo "  9) Show Remote Control QR code (https://antigravity.google.com)"
+    echo "  9) Run read-only prompt-budget eval"
+    echo " 10) Show Remote Control QR code (https://antigravity.google.com)"
     echo "  q) Quit"
     printf '> '
     IFS= read -r choice || break
@@ -272,7 +288,8 @@ interactive_menu() {
         IFS= read -r m || break
         if [ -n "$m" ]; then cmd_agent_mode "$m" || true; fi ;;
       8) "$BIN_DIR/generate-gemini-md.sh" ;;
-      9) cmd_remote_qr ;;
+      9) "$BIN_DIR/doctor" --prompt-budget || true ;;
+     10) cmd_remote_qr ;;
       q|Q) break ;;
       *) echo "Unknown choice: $choice" ;;
     esac
@@ -287,6 +304,7 @@ case "${1:-}" in
       usage
     fi ;;
   doctor)        shift; exec "$BIN_DIR/doctor" "$@" ;;
+  eval)          shift; exec "$BIN_DIR/doctor" --prompt-budget "$@" ;;
   allow-list)    shift; cmd_allow_list "$@" ;;
   add-allow)     shift; cmd_add_allow "$@" ;;
   remove-allow)  shift; cmd_remove_allow "$@" ;;

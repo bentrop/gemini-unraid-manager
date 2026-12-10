@@ -35,8 +35,8 @@ By default, new installs use **two containers from the same image**:
 
 ### Option B: Unraid Docker XML templates
 
-1. **Install the guardian first:** Load [`unraid-template-guardian.xml`](../unraid-template-guardian.xml) (**Docker** → **Add Container**). Leave all fields at defaults, click **Apply**, enable **Autostart**, and drag `gemini-unraid-manager-guardian` **above** `gemini-unraid-manager` in the Docker tab so it starts first at boot.
-2. **Install the manager:** Load [`unraid-template.xml`](../unraid-template.xml). Settings worth checking:
+1. **Install the guardian first:** Load [`templates/gemini-unraid-manager-guardian.xml`](../templates/gemini-unraid-manager-guardian.xml) (**Docker** → **Add Container**). Leave all fields at defaults, click **Apply**, enable **Autostart**, and drag `gemini-unraid-manager-guardian` **above** `gemini-unraid-manager` in the Docker tab so it starts first at boot.
+2. **Install the manager:** Load [`templates/gemini-unraid-manager.xml`](../templates/gemini-unraid-manager.xml). Settings worth checking:
 
 | Field | What to do |
 |---|---|
@@ -126,9 +126,8 @@ Restarting regenerates `/workspace/GEMINI.md` with the new paths while keeping e
 
 ## 9. Troubleshooting
 
-- **Container doesn't appear at `https://antigravity.google.com`:** Confirm you finished step 4 with the same Google account, check **Docker → Logs** for `Remote: https://antigravity.google.com`, and verify `AGENT_CLI=agy` and `REMOTE_CONTROL=true`.
-- **`agy` prompts on every single file read (upgraded from `beta.1`–`beta.3`):** Earlier betas seeded `"toolPermission": "strict"`. Run `/config` inside `agy` and change **Tool Permission** to `request-review` (or delete the `"toolPermission": "strict"` line in `appdata/gemini-unraid-manager/home/.gemini/antigravity-cli/settings.json`).
+- **Container doesn't appear at `https://antigravity.google.com`:** Confirm you finished step 4 with the same Google account, check **Docker → Logs** for `Remote  : https://antigravity.google.com`, and run `docker exec gemini-unraid-manager doctor` to see whether sign-in is pending or expired.
 - **`No Docker access` / `no guardian scan socket`:** Check that `gemini-unraid-manager-guardian` is running and mounted at `/var/run/gemini-guardian` → `/run/guardian:ro`. If the guardian starts after the manager at boot, `GEMINI.md` refreshes automatically once it is reachable.
 - **OAuth URL wraps with spaces when copied:** Don't copy from inside `tmux`. Reopen **Console** to see the clean single-line URL before `tmux` attaches, copy from **Docker → Logs**, or detach (`Ctrl-b` `d`) and run `gemini-login --url`.
 - **`exited ... Restarting in 5 s` loop:** Attach to Console to read the error. After 2 fast exits the wrapper drops `--continue`/`--resume`; after 3 fast exits it drops `--remote-control`; after 5 fast exits it stops restarting.
-- **Health shows `unhealthy`:** On the manager, neither `agy` nor `gemini` is running; on the guardian, either `docker.sock` or `scan.sock` is missing. Check **Docker → Logs**.
+- **Health shows `unhealthy`:** Run `docker exec gemini-unraid-manager doctor` for the exact cause (on the manager: `tmux` CLI or Remote Control daemon stopped; on the guardian: `docker.sock`, `scan.sock`, or `audit.sock` missing).

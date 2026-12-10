@@ -12,78 +12,63 @@
   <Project>https://github.com/bentrop/gemini-unraid-manager</Project>
   <ReadMe>https://github.com/bentrop/gemini-unraid-manager#readme</ReadMe>
   <License>MIT</License>
-  <Overview>**For experienced Unraid users only.** An AI agent on your server can do serious damage. If you would not do the same work yourself on the Unraid command line, do not install this. Keep backups.
+  <Overview>**Unofficial community app — for experienced Unraid users only.** An AI agent on your server can do serious damage. If you would not do the same work yourself on the Unraid command line, do not install this. Keep backups.
 
-Antigravity CLI (`agy`, default) or Gemini CLI (`@google/gemini-cli`) set up as an Unraid administrator: manages containers, storage, VMs, plugins, and configuration from your browser or phone (https://antigravity.google.com), the Unraid console, or SSH. Switch between `agy` and `gemini` anytime via `AGENT_CLI`. It asks before it acts, as long as you keep permission prompts on and read them.
+Runs Google's Antigravity CLI (`agy`, default) or Gemini CLI (`@google/gemini-cli`) as an interactive Unraid administrator from your browser or phone (https://antigravity.google.com), the Unraid web console, or SSH. Switch between `agy` and `gemini` anytime via `AGENT_CLI`. It asks before it acts, as long as you keep permission prompts on and read them.
 
 **What it does**
-- Scans your server on every start (pools, array, SMART, containers, VMs, plugins, shares, network) and writes GEMINI.md so the agent knows your system.
-- Reaches Docker through the guardian companion container by default: list, logs, start, stop, restart, plus read-only `host-status`. Everything else is refused, including container inspect (which shows passwords).
-- Starts Antigravity Remote Control automatically (`REMOTE_CONTROL=true`) for desktop/mobile browser access at https://antigravity.google.com (installable as a mobile PWA with push notifications).
-- Boot drive read-only, no shares mounted. More access only if you opt in.
-- Risky commands (including output redirects to files, plugins, SMART changes, and edits to own rules) always ask with a plain-English `gemini-guard:` reason; disk formatting, wipes, new partition tables, and guardrail/audit tampering are blocked outright.
+- Scans your server on start (pools, array, SMART, disk/flash usage, containers, VMs, plugins, shares, network) and writes GEMINI.md + ENVIRONMENT.md so the agent knows your system.
+- Reaches Docker through the guardian companion container by default: list, logs, stats, start, stop, restart, plus read-only `host-status`. Everything else is refused, including container inspect (which shows passwords).
+- Starts Antigravity Remote Control automatically (`REMOTE_CONTROL=true`) with one persistent instance name at https://antigravity.google.com (installable as a mobile PWA with push notifications).
+- Boot drive read-only, no user shares mounted. More access only if you opt in.
+- Risky commands (output redirects to files, credential/SSH edits, plugins, SMART changes, edits to own rules) always ask with a plain-English `gemini-guard:` reason; disk formatting, wipes, new partition tables, and guardrail/audit tampering are blocked outright.
 - Every tool call is recorded in a secret-redacted audit log (Docker logs, plus guardian log and Unraid syslog behind the guardian), switchable via `AUDIT_LOG=false`.
 
 **Setup**
-1. Install gemini-unraid-manager-guardian first, autostart on, and drag it above this container in the Docker tab.
+1. Install gemini-unraid-manager-guardian first, enable Autostart, and drag it above this container in the Docker tab.
 2. Apply this template. Adjust the two appdata paths if yours is not /mnt/user/appdata.
-3. Docker tab → this container → Console: a guided 3-step sign-in card prints a single-line clickable Google Sign-In URL (plus QR on larger terminals; also in Docker Logs). Open it in any browser, sign in, copy the code, and paste it directly at the Console prompt (or set `GEMINI_API_KEY`). `Ctrl-b` then `d` detaches while keeping it running.
+3. Docker tab -&gt; this container -&gt; Console: a guided 3-step sign-in card prints a single-line clickable Google Sign-In URL (plus QR on larger terminals; also in Docker Logs). Open it in any browser, sign in, copy the code, and paste it directly at the Console prompt (or set `GEMINI_API_KEY`). `Ctrl-b` then `d` detaches while keeping it running.
 4. Browser/phone: click WebUI (https://antigravity.google.com) and select `gemini-unraid-manager`.
 Guide: https://github.com/bentrop/gemini-unraid-manager/blob/main/docs/getting-started.md
 
 **Full access instead (no guardian)**
-Remove the Guardian path and add a path `/var/run/docker.sock` → `/var/run/docker.sock`, read/write. The agent can then run any Docker command and any `host …` command, as root. The guard rails reduce accidents, but they are not a security boundary.
+Remove the Guardian path and add a path `/var/run/docker.sock` -&gt; `/var/run/docker.sock`, read/write. The agent can then run any Docker command and any `host ...` command as root. The guard rails reduce accidents, but they are not a security boundary.
 
-**Disclaimer**
-Needs a Google account (works with personal Google AI Pro/Ultra via `agy`), a Gemini API key, or Vertex AI credentials. Not affiliated with Lime Technology or Google. The author accepts no liability for data loss or misconfiguration.</Overview>
+**Disclaimer &amp; Credits**
+Unofficial community port of mygrexit/claude-unraid-manager (socket proxy idea and first version by drxen00). Needs a Google account (works with personal Google AI Pro/Ultra via `agy`), a Gemini API key, or Vertex AI credentials. Not affiliated with or endorsed by Google LLC or Lime Technology (Unraid). Uses custom community artwork. Provided under the MIT license; the author accepts no liability for data loss or misconfiguration.</Overview>
   <Changes>
+### 0.5.0-rc.1
+- Guard &amp; audit polish: added credential/auth file protection (~/.ssh, ~/.git-credentials, ~/.gitconfig, ~/.netrc, ~/.config/gh, ~/.docker/config.json) for both file tools and shell writes; added unspoofable `gemini-guard --selftest` flag so `doctor` never writes fake attack lines to Docker logs or Unraid syslog.
+- Prompt-budget eval &amp; live reload: fixed object `.denied_actions` parsing in `tests/prompt-budget.sh`, split command vs read_file counts, baked the eval into the image (`doctor --prompt-budget` and `gemini-config eval`), and made `doctor` wait briefly during Remote Control `SIGHUP` reloads instead of printing a false warning.
+- Image reproducibility &amp; ops: pinned `@google/gemini-cli` (0.73.0) and SHA-512-verified `agy` (1.5.28) in `Dockerfile`, cleaned build caches, added 3-file rolling backup rotation for settings/hooks, and added upgrade-path &amp; shipped-allowlist fuzz tests.
+- Community Applications readiness: added `ca_profile.xml`, standard `templates/` layout, `CHANGELOG.md`, and tightened `README.md`.
+
 ### 0.4.0-beta.1
-- Security (high priority): gemini-guard now forces an approval prompt on output redirections (&gt;, &gt;&gt;, &amp;&gt;, 2&gt;, &gt;|, &lt;&gt;, tee, sponge, dd of=) outside /dev/null and verified non-symlink /tmp/ paths (closing silent file-write bypasses via allowlisted commands), plus red-team hardening (eval, ANSI-C escapes, perl/ruby/php/awk/heredoc interpreters, /tmp/ script execution, find -delete/-exec, xargs, git --output/-c, dmesg -c, docker exec, expanded host-mount checks, bash -p + fixed PATH/HOME/MOUNTINFO).
-- Upstream parity: added full audit log (gemini-audit + guardian audit.sock -&gt; Unraid syslog + guardian-watch 60 s integrity monitor, switchable via AUDIT_LOG=true|false), expanded disk-wipe and partition-editor block rules (blkdiscard, mkswap, badblocks -w, nvme, hdparm, sg_format/sg_sanitize, cryptsetup, sgdisk -o/--clear, parted, sfdisk/fdisk/gdisk, zfs destroy -r on whole pool), and always-ask rules for plugins/packages, SMART/hdparm setting changes, and /proc/PID/root writes.
-- Usability and ops: gemini-config now supports allow-list (flags dangerous broad rules like command(host)), remove-allow, reset-allow, and live-reloads the Remote Control daemon (SIGHUP) without restarting or unregistering; logs gained built-in --grep pattern -i; host-status now includes disk/flash df usage; doctor reports generated GEMINI.md bytes, expired Google login, live Docker connectivity, disk free space, appdata size, broad allow rules, and audit status; disabled agy background self-updates (AGY_CLI_DISABLE_AUTO_UPDATE=true).
-- Expanded safe read-only allowlist (Docker compose/df/port, host lsblk/du/ls/smartctl/hdparm/virsh/sensors/ps/ss/dmesg, workspace read-only git) and added tests/prompt-budget.sh.
+- Security (high priority): gemini-guard now forces an approval prompt on output redirections (&gt;, &gt;&gt;, &amp;&gt;, 2&gt;, &gt;|, &lt;&gt;, tee, sponge, dd of=) outside /dev/null and verified non-symlink /tmp/ paths, plus red-team hardening (eval, ANSI-C escapes, perl/ruby/php/awk/heredoc interpreters, /tmp/ script execution, find -delete/-exec, xargs, git --output/-c, dmesg -c, docker exec, expanded host-mount checks, bash -p + fixed PATH/HOME/MOUNTINFO).
+- Upstream parity: added full audit log (gemini-audit + guardian audit.sock -&gt; Unraid syslog + guardian-watch 60 s integrity monitor, switchable via AUDIT_LOG=true|false), expanded disk-wipe and partition-editor block rules, and always-ask rules for plugins/packages, SMART/hdparm setting changes, and /proc/PID/root writes.
+- Usability and ops: gemini-config allow-list/remove-allow/reset-allow with SIGHUP live reload of Remote Control; logs --grep -i; host-status df usage; expanded doctor checks; disabled agy background self-updates (AGY_CLI_DISABLE_AUTO_UPDATE=true).
 
 ### 0.3.0-beta.1 - 0.3.0-beta.3
 - Guided 3-step Console onboarding with QR code and direct auth-code paste, fast-path non-blocking boot, parallelized host scan, doctor self-check, gemini-config helper, 4 shipped Unraid Agent Skills, WebUI link, and skill read-file allow rules.
 
-### 0.2.0-beta.4 - 0.2.0-beta.5
-- Loaded GEMINI.md globally for Remote Control daemon sessions (~/.gemini/config/GEMINI.md symlink), split full host inventory into /workspace/ENVIRONMENT.md for 24 KB rule-cap headroom, fixed Docker user-namespace sandbox crashes (agentMode: "" + BypassSandbox), hardened gemini-guard and healthcheck, and stopped unregistering the Remote Control daemon on restart.
+### 0.2.0-beta.1 - 0.2.0-beta.5
+- Ported guardian companion mode, persistent named Remote Control daemon, global GEMINI.md symlink, ENVIRONMENT.md split, Docker sandbox bypass, and hardened healthcheck.
 
-### 0.2.0-beta.3
-- Persistent Remote Control instance name: switched default `REMOTE_CONTROL_MODE` to `daemon` (`agy remote-control start --name`), supervised cleanly across crashes and restarts, so the container keeps one stable name (`REMOTE_CONTROL_NAME`, default: container hostname) instead of generating a new random two-word suffix on every restart. Added `REMOTE_CONTROL_NAME` (`off` disables) and `REMOTE_CONTROL_MODE` (`daemon` or `interactive`).
-
-### 0.2.0-beta.2
-- Set `GEMINI_DIR=/root/.gemini` in the image to silence Antigravity CLI's `Failed to resolve GeminiDir ".gemini": must be an absolute path` startup log noise.
-
-### 0.2.0-beta.1
-- Ported upstream guardian companion mode (gemini-unraid-manager-guardian, socket-proxy Docker filter, host-status with per-disk SMART health, proxy-aware logs and host), plain-English permission explanations and guard reasons, and HTML-cleaned User Scripts in GEMINI.md.
-- Fixed Antigravity CLI default toolPermission from strict to request-review, fixed sparse-persistence settings merge, and added resource limits (--memory 6g --pids-limit 2048).
-- Existing installs keep the raw Docker socket after updating and continue working in full access mode; see README to switch to the guardian.
-
-### 0.1.0-beta.3
-- Added automatic Antigravity Remote Control startup (`REMOTE_CONTROL=true`, passing `--remote-control` to `agy`) so the container appears automatically at https://antigravity.google.com (desktop browser or mobile PWA).
-
-### 0.1.0-beta.2
-- Default AGENT_CLI switched to `agy` (Antigravity CLI), which supports personal Google AI Pro/Ultra sign-in (`gemini` remains available for GEMINI_API_KEY, Vertex AI, and Enterprise Code Assist).
-- Effortless headless login: added an `xdg-open` / `$BROWSER` capture shim + `gemini-login --url`, showing a clean, unwrapped, clickable single-line OAuth URL in both Docker Logs and the plain Console before tmux attaches.
-- Added `GEMINI_FORCE_FILE_STORAGE=true` by default for headless `gemini-cli` usage.
-
-### 0.1.0-beta.1
-- Initial port of mygrexit/claude-unraid-manager supporting both Gemini CLI (@google/gemini-cli) and Antigravity CLI (agy) via AGENT_CLI=gemini|agy, with GEMINI.md auto-discovery, Policy Engine / permission defaults, dual-protocol gemini-guard hook, persistent tmux session, and Unraid template.
+Full changelog: https://github.com/bentrop/gemini-unraid-manager/blob/main/CHANGELOG.md
 </Changes>
   <Category>Tools:System</Category>
   <WebUI>https://antigravity.google.com</WebUI>
-  <TemplateURL>https://raw.githubusercontent.com/bentrop/gemini-unraid-manager/main/unraid-template.xml</TemplateURL>
+  <TemplateURL>https://raw.githubusercontent.com/bentrop/gemini-unraid-manager/main/templates/gemini-unraid-manager.xml</TemplateURL>
   <Icon>https://raw.githubusercontent.com/bentrop/gemini-unraid-manager/main/assets/icon.png</Icon>
   <ExtraParams>--hostname gemini-unraid-manager --memory 6g --pids-limit 2048</ExtraParams>
   <DonateText/>
   <DonateLink/>
   <Requires>A Google account (or Gemini API key / Vertex AI credentials), and gemini-unraid-manager-guardian (or the raw Docker socket for full access). For experienced Unraid users only.</Requires>
   <Config Name="Data (login, settings, history)" Target="/root" Default="/mnt/user/appdata/gemini-unraid-manager/home" Mode="rw" Description="Persisted home directory. Holds .gemini/ (settings, policies, hooks, OAuth credentials, session history). Must survive container rebuilds. A cache-only (exclusive) appdata share avoids FUSE overhead for small writes." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/gemini-unraid-manager/home</Config>
-  <Config Name="Workspace" Target="/workspace" Default="/mnt/user/appdata/gemini-unraid-manager/workspace" Mode="rw" Description="Working directory. GEMINI.md is auto-generated here on every start; your Custom section at the end is kept." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/gemini-unraid-manager/workspace</Config>
-  <Config Name="Guardian" Target="/run/guardian" Default="/var/run/gemini-guardian" Mode="ro" Description="The guardian's sockets (filtered Docker, host scan). Install gemini-unraid-manager-guardian first. For full access, remove this path and mount /var/run/docker.sock instead." Type="Path" Display="always" Required="true" Mask="false">/var/run/gemini-guardian</Config>
+  <Config Name="Workspace" Target="/workspace" Default="/mnt/user/appdata/gemini-unraid-manager/workspace" Mode="rw" Description="Working directory. GEMINI.md and ENVIRONMENT.md are auto-generated here on every start; your Custom section at the end of GEMINI.md is kept." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/gemini-unraid-manager/workspace</Config>
+  <Config Name="Guardian" Target="/run/guardian" Default="/var/run/gemini-guardian" Mode="ro" Description="The guardian's sockets (filtered Docker, host scan, audit log). Install gemini-unraid-manager-guardian first. For full access, remove this path and mount /var/run/docker.sock instead." Type="Path" Display="always" Required="true" Mask="false">/var/run/gemini-guardian</Config>
   <Config Name="Unraid Boot Config" Target="/host/boot" Default="/boot" Mode="ro" Description="Read-only: view plugins, templates, share configs, startup script. Change to rw to let the agent modify Unraid configuration; commands and file writes touching the flash drive then ask first." Type="Path" Display="always" Required="false" Mask="false">/boot</Config>
-  <Config Name="Agent CLI" Target="AGENT_CLI" Default="agy" Mode="" Description="Which CLI runs inside tmux: 'agy' (Antigravity CLI, default — supports Google AI Pro/Ultra sign-in and Remote Control) or 'gemini' (@google/gemini-cli — for GEMINI_API_KEY, Vertex AI, or Enterprise). Both share GEMINI.md and gemini-guard." Type="Variable" Display="always" Required="true" Mask="false">agy</Config>
+  <Config Name="Agent CLI" Target="AGENT_CLI" Default="agy" Mode="" Description="Which CLI runs inside tmux: 'agy' (Antigravity CLI, default — supports Google AI Pro/Ultra sign-in and Remote Control) or 'gemini' (@google/gemini-cli — for GEMINI_API_KEY, Vertex AI, or Enterprise). Both share GEMINI.md, gemini-guard, and gemini-audit." Type="Variable" Display="always" Required="true" Mask="false">agy</Config>
   <Config Name="Remote Control" Target="REMOTE_CONTROL" Default="true" Mode="" Description="Start Antigravity Remote Control automatically (access from any browser or phone at https://antigravity.google.com). Set to false to disable. Only applies to AGENT_CLI=agy." Type="Variable" Display="always" Required="false" Mask="false">true</Config>
   <Config Name="Remote Control Name" Target="REMOTE_CONTROL_NAME" Default="" Mode="" Description="Persistent instance name shown in https://antigravity.google.com (daemon mode). Empty = container hostname, 'off' = disabled." Type="Variable" Display="always" Required="false" Mask="false"></Config>
   <Config Name="Remote Control Mode" Target="REMOTE_CONTROL_MODE" Default="daemon" Mode="" Description="'daemon' (default): keeps one persistent instance name via agy remote-control start --name. 'interactive' (or 'attach'): mirrors the live tmux pane via agy --remote-control (generates a fresh random two-word suffix per restart)." Type="Variable" Display="advanced" Required="false" Mask="false">daemon</Config>

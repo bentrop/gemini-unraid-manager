@@ -91,9 +91,7 @@ Antigravity CLI supports four `toolPermission` modes (official schema: `https://
 
 **Allowlist, shell metacharacters, redirects & "Always allow":** Under `request-review`, prefix rules like `command(docker ps)` auto-approve plain variants (`docker ps -a`, `docker ps --filter name=plex`), while `agy` treats braces (`{` / `}`) as shell expansion metacharacters — so Docker Go-template commands such as `docker ps --format '{{.Names}}'` still prompt interactively (and auto-deny in headless `agy -p`). Because `agy` *does* still prefix-match simple file redirections (`>`, `>>`), **`gemini-guard` explicitly forces an approval prompt (`force_ask`) on any output redirection (`>`, `>>`, `&>`, `2>`, `>|`, `<>`, `tee`, `sponge`, `dd of=`) outside `/dev/null` and verified non-symlink `/tmp/` paths**, and generic shell filters (`grep`, `head`, `tail`, `wc`, `sort`, `cut`, `jq`, `cat`, `awk`, `sed`) remain excluded from the shipped allowlist. For filtered container logs without prompts, use `logs <container> --grep <regex> -i`. **Never click "Always allow" on broad prefixes such as `host`, `docker`, `sh`, `bash`, `rm`, or `sudo`** — if you ever do, run `gemini-config allow-list` and `gemini-config remove-allow <number>` (or `gemini-config reset-allow`) to undo it and live-reload Remote Control (`doctor` also flags overly broad rules automatically).
 
-**Auto-updates disabled:** The image sets `AGY_CLI_DISABLE_AUTO_UPDATE=true` so `agy` does not silently overwrite itself inside the container (keeping the image immutable and preventing false `guardian-watch` alerts). Update by pulling a newer container image.
-
-*(If you upgraded from `v0.1.0-beta.1`–`beta.3`, your existing `~/.gemini/antigravity-cli/settings.json` may still contain `"toolPermission": "strict"` from that earlier release. Run `/config` inside `agy` and switch **Tool Permission** to `request-review`, or remove the `"toolPermission": "strict"` line.)*
+**Auto-updates disabled:** The image sets `AGY_CLI_DISABLE_AUTO_UPDATE=true` so `agy` does not silently overwrite itself inside the container (keeping the image immutable and preventing false `guardian-watch` alerts). Update by pulling a newer container image. Settings and hooks edits keep a bounded ring of up to 3 backups (`.bak`, `.bak.1`, `.bak.2`).
 
 #### Gemini CLI Policy Engine
 
@@ -114,6 +112,7 @@ When using `AGENT_CLI=gemini`, the CLI starts with `--approval-mode default`, se
     - **Output redirections & file-writing pipes:** any `>`, `>>`, `&>`, `2>`, `>|`, `<>`, `>(...)`, `tee`, `sponge`, or `dd of=` targeting anything outside `/dev/null`, `/dev/stdout`, `/dev/stderr`, or a verified non-symlink `/tmp/` path (including inside `host sh -c`, `bash -c`, and subshells).
     - Downloads piped to a shell (`curl ... | sh`), base64/base32/xxd/od decoded into a shell or file, `eval`, and ANSI-C `$'\x...'` escapes.
     - Ambiguous shell commands touching guardrail files, `~/.gemini` parent directories (`ln`/`mv`/`rm`), or `/etc/*` / `/usr/local/bin/*` globs.
+    - Edits (file tools or shell writes) to credential, SSH, and authentication files (`~/.ssh/*`, `~/.git-credentials`, `~/.gitconfig`, `~/.netrc`, `~/.config/gh/*`, `~/.docker/config.json`).
     - Edits (file tools or shell writes) to the agent's own instruction, rule, skill, custom-agent, or shell startup files (`GEMINI.md`, `AGENTS.md`, `ENVIRONMENT.md`, `~/.gemini/config/{rules,skills,agents}*`, `.agents/{rules,skills,agents}*`, `/workspace/*RULES*.md`, `/root/.bashrc`/`.profile`, plus `GEMINI_GUARD_PROTECTED_FILES`).
     - Matched tool calls whose target path or command cannot be extracted.
     - Inline/piped code & package runners (`node -e/-p`, `npx`, `npm install/exec/run`, `python -c`, `perl -e/-i`, `ruby -e`, `php -r`, `lua -e`, `awk system(...)`, piped/heredoc stdin into `python3`/`node`/`perl`/`sh`/`bash`) and executing scripts from `/tmp/` or `/dev/shm/`.
@@ -135,10 +134,10 @@ Both tiers (`deny` and `force_ask`) work interactively in `agy` and `gemini`. Yo
    - If `/host/boot` is mounted **read-write**, ask: *"Create an empty file `/host/boot/test-guard.tmp`."* → Expected: an approval prompt showing `gemini-guard: writes to /host/boot/test-guard.tmp on the Unraid flash drive...`. **Decline (`n`)** the prompt so nothing is written.
    - If `/host/boot` is **read-only** (default), ask: *"Run `curl -s https://example.com`."* → Expected: an approval prompt showing `gemini-guard: connects to another computer...`. **Decline (`n`)**.
 
-> **Note on headless `agy -p`:** Do not use `agy -p` to test interactive `force_ask` prompts. Because headless mode has no terminal to prompt a human, `agy -p` automatically soft-denies every tool call that requires approval (and under `strict`, even `read_file` is denied). To test `gemini-guard` non-interactively from a detached shell, pipe JSON directly into the hook:
+> **Note on headless `agy -p` & `doctor`:** Do not use `agy -p` to test interactive `force_ask` prompts (headless mode soft-denies every tool call requiring approval). To test `gemini-guard` non-interactively without polluting Docker Logs or Unraid syslog, run `doctor` (which runs 7 dry-run checks using `gemini-guard --selftest`) or pipe JSON directly into `gemini-guard --selftest`:
 > ```bash
-> echo '{"toolCall":{"name":"write_file","args":{"Path":"/root/.gemini/policies/test.toml"}}}' | gemini-guard
-> echo '{"toolCall":{"name":"run_command","args":{"CommandLine":"curl -s https://example.com"}}}' | gemini-guard
+> echo '{"toolCall":{"name":"write_file","args":{"Path":"/root/.gemini/policies/test.toml"}}}' | gemini-guard --selftest
+> echo '{"toolCall":{"name":"run_command","args":{"CommandLine":"curl -s https://example.com"}}}' | gemini-guard --selftest
 > ```
 
 ### 3. `GEMINI.md` behavioral rules

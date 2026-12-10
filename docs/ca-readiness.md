@@ -1,46 +1,38 @@
 # Unraid Community Applications (CA) Readiness Checklist
 
-Short tracking checklist of what is in place and what still needs to be completed before submitting `gemini-unraid-manager` (and `gemini-unraid-manager-guardian`) to Unraid Community Applications.
+Tracking checklist for submitting `gemini-unraid-manager` and `gemini-unraid-manager-guardian` via the official Unraid CA portal (**[https://ca.unraid.net](https://ca.unraid.net)**).
 
-## 1. Template repository & XML metadata
+## 1. Repository structure & XML metadata (CA portal gates)
 
-- [ ] **Dedicated template repository (recommended by CA):** Decide whether to host the XML templates in a separate repository (e.g. `bentrop/unraid-templates`, matching upstream's pattern) and update `<TemplateURL>` in both `unraid-template.xml` and `unraid-template-guardian.xml` accordingly.
-- [ ] **Unraid Forums support thread:** Create a dedicated support thread on the Unraid Forums and update `<Support>` in both XML templates (currently pointing to GitHub Issues; CA expects an active Unraid Forum support thread for submissions).
-- [x] **No environment variables in `<ExtraParams>`:** Verified — `unraid-template-guardian.xml` uses `--pid=host --memory 128m --restart unless-stopped` and `unraid-template.xml` uses `--hostname gemini-unraid-manager --memory 6g --pids-limit 2048` (no `-e` flags; `tini -s` handles subreaping inside the image).
-- [x] **`<Privileged>true</Privileged>` explained on guardian:** `unraid-template-guardian.xml` `<Overview>` clearly documents why privileged + `--pid=host` is required (host scan only; socket-proxy runs with zero capabilities and `--network none`).
-- [x] **Required fields populated:** `<Name>`, `<Repository>`, `<Registry>`, `<Network>`, `<Shell>`, `<Privileged>`, `<Project>`, `<ReadMe>`, `<License>`, `<Category>`, `<Requires>`, `<Overview>`, `<Changes>`, and `<Config>` descriptions are present and valid XML.
-- [x] **Run CA template validator / Community Applications linter:** Automated in CI (`.github/workflows/docker-publish.yml`) — validates XML structure, required CA fields, no `-e` in `<ExtraParams>`, and verifies icon paths exist in `assets/`.
+- [x] **Public, active GitHub repository with OSI license:** Public repo with `LICENSE` (MIT) at repo root.
+- [x] **`ca_profile.xml` at repo root:** Present with non-empty `<Profile>`, `<Icon>`, and `<WebPage>` (commented `<Forum>` placeholder ready).
+- [x] **Standard `templates/` layout:** `templates/gemini-unraid-manager.xml` and `templates/gemini-unraid-manager-guardian.xml` present and kept byte-identical to root `unraid-template*.xml` (verified in CI).
+- [x] **Raw `<TemplateURL>` links:** Both XML templates point directly to `https://raw.githubusercontent.com/bentrop/gemini-unraid-manager/main/templates/...`.
+- [x] **All required CA fields populated & validated in CI:** `<Name>`, `<Repository>`, `<Registry>`, `<Network>`, `<Shell>`, `<Privileged>`, `<Support>`, `<Project>`, `<ReadMe>`, `<License>`, `<Category>`, `<Requires>`, `<Overview>`, `<Changes>`, `<Icon>`, `<WebUI>`, and `<Config>` descriptions.
+- [x] **No environment variables in `<ExtraParams>`:** Verified in CI (`--hostname`, `--memory`, `--pids-limit`, `--pid=host`, `--restart` only).
+- [x] **`<Privileged>true</Privileged>` explained on guardian:** `<Overview>` clearly documents why privileged + `--pid=host` is needed (host scan and file integrity watcher only; Docker proxy drops all capabilities and runs with `--network none`).
+- [ ] **Unraid Forums support thread (manual — maintainer action):** Create a dedicated support thread in the Unraid Forums (*Docker Containers / App Support*), then update `<Support>` in both XML templates and uncomment `<Forum>` in `ca_profile.xml`.
+- [ ] **Optional dedicated `unraid-templates` repo (maintainer decision):** Either submit `bentrop/gemini-unraid-manager` directly at `ca.unraid.net`, or mirror `ca_profile.xml`, `templates/`, and `assets/` into a separate `bentrop/unraid-templates` repo and update `<TemplateURL>` / `<Icon>` URLs.
 
-## 2. Icons & branding
+## 2. Icons, branding & attribution
 
-- [x] **Primary app icon:** 512×512 transparent PNG at `assets/icon.png`, reachable over public HTTPS (`https://raw.githubusercontent.com/bentrop/gemini-unraid-manager/main/assets/icon.png`).
-- [x] **Distinct guardian icon:** Shield-badged 512×512 PNG at `assets/icon-guardian.png`, wired into `unraid-template-guardian.xml` and `compose.yaml`.
+- [x] **Custom 512×512 PNG icons over HTTPS:** `assets/icon.png` (manager) and `assets/icon-guardian.png` (guardian).
+- [x] **Unofficial community app & trademark notice:** `README.md`, `ca_profile.xml`, `Dockerfile`, and both templates explicitly state that this is an unofficial community app using custom artwork, not affiliated with or endorsed by Google LLC or Lime Technology.
+- [x] **Upstream attribution intact:** Credits `mygrexit/claude-unraid-manager` (and `drxen00`) in `README.md`, `LICENSE`, `ca_profile.xml`, and both templates.
 
-## 3. Safe defaults & resource limits
+## 3. Safe defaults, reproducibility & resource limits
 
-- [x] **Guardian mode by default:** `unraid-template.xml` and `compose.yaml` default to `/var/run/gemini-guardian` → `/run/guardian:ro` instead of mounting the raw Docker socket.
-- [x] **No personal shares mounted:** Optional `/appdata` and `/media` paths are empty (XML) or commented out (Compose) and default to `ro`.
-- [x] **Flash drive read-only by default:** `/boot` → `/host/boot:ro`.
+- [x] **Guardian mode by default:** Templates and `compose.yaml` default to `/var/run/gemini-guardian` → `/run/guardian:ro`.
+- [x] **Safe mounts & audit on by default:** `/boot` → `/host/boot:ro`, no user shares mounted, `AUDIT_LOG=true`, `toolPermission: "request-review"`, `gemini-guard` + `gemini-audit` active.
 - [x] **Resource limits set:** Manager capped at `6g` RAM / `2048` PIDs; guardian capped at `128m` RAM.
-- [x] **Usable, safe `agy` permission default:** `toolPermission: "request-review"` with `gemini-guard` active on both shell and file-write tools, and sparse-persistence-safe settings merging.
+- [x] **Pinned CLI versions & disabled auto-update:** `@google/gemini-cli` (`0.73.0`) and SHA-512-verified `agy` (`1.5.28`) pinned in `Dockerfile`, with `AGY_CLI_DISABLE_AUTO_UPDATE=true`.
+- [ ] **Switch from `:beta` to `:latest` (after soak test):** Once the `v0.5.0-rc.1` soak test completes, publish a non-prerelease semver tag (`v0.5.0` or `v1.0.0`), update `<Repository>` in both templates from `:beta` to `:latest`, and remove `<Beta>true</Beta>`.
 
-## 4. README & documentation
+## 4. Real-world soak & verification before submitting at `ca.unraid.net`
 
-- [x] **Upfront safety warning & disclaimer:** Clear experienced-user warning, MIT license, and non-affiliation notice (Lime Technology, Google).
-- [x] **Upstream attribution intact:** Credits `mygrexit/claude-unraid-manager` (and `drxen00` for the socket proxy architecture) in `README.md`, templates, and `LICENSE`.
-- [x] **Split, scannable docs:** Concise `README.md` plus `docs/getting-started.md`, `docs/usage.md`, and `docs/security.md` (including `gemini-guard` self-test and `agy` permission modes).
-
-## 5. Versioning, tags & release hygiene
-
-- [x] **Beta flag matches tag:** Both templates currently point to `ghcr.io/bentrop/gemini-unraid-manager:beta` with `<Beta>true</Beta>`.
-- [ ] **Pin CLI versions before leaving beta (decision):** `Dockerfile` currently installs `GEMINI_CLI_VERSION=latest` and `AGY_VERSION=""` (latest) at image build time. Decide whether to pin explicit versions for reproducible stable (`v1.x`) builds once out of beta, or keep rolling latest-at-build-time.
-- [ ] **Switch from `:beta` to stable versioned tag / `:latest`:** Once ready for general CA release, publish a non-prerelease semver tag (e.g. `v0.2.0` or `v1.0.0`), update `<Repository>` to `:latest` (or a versioned tag per CA preference), and remove `<Beta>true</Beta>`.
-- [x] **GitHub Releases notes:** Automated in `.github/workflows/docker-publish.yml` (`release` job creates GitHub Releases with auto-generated notes on every `v*` tag).
-
-## 6. Real-world test coverage before CA submission
-
-- [ ] **Guardian + manager fresh install via XML templates** on Unraid (verify start order, `host-status`, `logs`, `docker ps`, `docker restart`, and `host` refusal).
-- [ ] **Guardian + manager via Compose Manager Plus** (`compose.yaml` two-service stack).
-- [ ] **Full-access (raw socket) upgrade path** from an existing install (verify existing `/var/run/docker.sock` mount continues working and `agy` settings merge respects user `toolPermission`).
-- [ ] **Storage variety:** Test beyond ZFS pool-only (classic Unraid parity array, btrfs cache pool, XFS disk/pool) to verify `host-scan.sh` and `host-status` output.
-- [ ] **Both CLIs verified:** Confirm `AGENT_CLI=agy` (Google sign-in + Remote Control + `request-review` allowlist) and `AGENT_CLI=gemini` (`GEMINI_API_KEY` + Policy Engine) both work cleanly end-to-end.
+- [ ] **Day-to-day soak test on Unraid** (`v0.5.0-rc.1`, raw-socket upgrade + normal usage).
+- [ ] **Guardian + manager fresh install via XML templates** (verify start order, `host-status`, `logs --grep`, `audit.sock` → Unraid syslog, `guardian-watch`, and `host` refusal).
+- [ ] **Guardian + manager via Compose Manager Plus** (`compose.yaml`).
+- [ ] **Storage variety check** (classic Unraid parity array / XFS / btrfs in addition to ZFS, if available).
+- [ ] **Both CLIs verified** (`AGENT_CLI=agy` + `AGENT_CLI=gemini`).
+- [ ] **Submit repository at [https://ca.unraid.net](https://ca.unraid.net)** and pass the automated portal validator.

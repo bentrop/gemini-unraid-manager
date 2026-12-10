@@ -54,6 +54,16 @@ if [ -d "$SHARE/skills" ]; then
   done
 fi
 
+# Keep a bounded ring of up to 3 backups (.bak, .bak.1, .bak.2) so settings
+# and hooks backups survive multiple updates without piling up endlessly.
+rotate_backup() {
+  local f="$1"
+  [ -f "$f" ] || return 0
+  [ -f "$f.bak.1" ] && mv -f "$f.bak.1" "$f.bak.2" 2>/dev/null || true
+  [ -f "$f.bak" ]   && mv -f "$f.bak"   "$f.bak.1" 2>/dev/null || true
+  cp -f "$f" "$f.bak" 2>/dev/null || true
+}
+
 # 1. Gemini CLI settings (~/.gemini/settings.json)
 SETTINGS_DEFAULT="$SHARE/settings.json"
 SETTINGS=/root/.gemini/settings.json
@@ -66,13 +76,13 @@ if [ ! -f "$SETTINGS" ]; then
   echo "$SETTINGS_VERSION" > "$SETTINGS_STAMP"
 elif [ "$stamp" -lt "$SETTINGS_VERSION" ]; then
   if gemini-settings-merge "$SETTINGS_DEFAULT" "$SETTINGS" > "$SETTINGS.merged" 2>/dev/null && [ -s "$SETTINGS.merged" ]; then
-    cp "$SETTINGS" "$SETTINGS.bak"
+    rotate_backup "$SETTINGS"
     mv "$SETTINGS.merged" "$SETTINGS"
     echo "$SETTINGS_VERSION" > "$SETTINGS_STAMP"
     echo "settings.json: merged in the shipped defaults (guard & audit hooks, approval mode) underneath your settings (backup: settings.json.bak)."
   else
     rm -f "$SETTINGS.merged"
-    echo "Warning: settings.json is not valid JSON (or disk full); the shipped defaults were not merged in."
+    echo "Warning: settings.json could not be updated (invalid JSON or disk full); your file was left untouched."
   fi
 fi
 
@@ -117,7 +127,7 @@ elif [ "$agy_stamp" -lt "$AGY_SETTINGS_VERSION" ]; then
         rm -f "$AGY_SETTINGS.merged2"
       fi
     fi
-    cp "$AGY_SETTINGS" "$AGY_SETTINGS.bak"
+    rotate_backup "$AGY_SETTINGS"
     mv "$AGY_SETTINGS.merged" "$AGY_SETTINGS"
     echo "$AGY_SETTINGS_VERSION" > "$AGY_STAMP"
     echo "antigravity-cli/settings.json: merged in shipped defaults (deny list, schema) underneath your settings (backup: settings.json.bak)."
@@ -130,7 +140,7 @@ elif [ "$agy_stamp" -lt "$AGY_SETTINGS_VERSION" ]; then
     fi
   else
     rm -f "$AGY_SETTINGS.merged"
-    echo "Warning: antigravity-cli/settings.json is not valid JSON (or disk full); shipped defaults were not merged in."
+    echo "Warning: antigravity-cli/settings.json could not be updated (invalid JSON or disk full); your file was left untouched."
   fi
 fi
 # Optional one-shot opt-in: union any missing shipped read-only allow rules.
@@ -138,7 +148,7 @@ if [ "${AGY_ADD_SHIPPED_ALLOW:-false}" = "true" ] && [ -f "$AGY_SETTINGS" ]; the
   missing=$(gemini-settings-merge --agy-missing-allow "$AGY_SETTINGS_DEFAULT" "$AGY_SETTINGS" 2>/dev/null | tr '\n' ' ')
   if [ -n "$missing" ]; then
     if gemini-settings-merge --agy-add-allow "$AGY_SETTINGS_DEFAULT" "$AGY_SETTINGS" > "$AGY_SETTINGS.merged" 2>/dev/null && [ -s "$AGY_SETTINGS.merged" ]; then
-      cp "$AGY_SETTINGS" "$AGY_SETTINGS.bak"
+      rotate_backup "$AGY_SETTINGS"
       mv "$AGY_SETTINGS.merged" "$AGY_SETTINGS"
       echo "antigravity-cli/settings.json: added shipped read-only allow entries (AGY_ADD_SHIPPED_ALLOW=true): $missing"
     else
@@ -155,7 +165,7 @@ if [ ! -f "$AGY_HOOKS" ]; then
 else
   if gemini-settings-merge --agy-hooks "$AGY_HOOKS_DEFAULT" "$AGY_HOOKS" > "$AGY_HOOKS.merged" 2>/dev/null && [ -s "$AGY_HOOKS.merged" ]; then
     if ! cmp -s "$AGY_HOOKS" "$AGY_HOOKS.merged"; then
-      cp "$AGY_HOOKS" "$AGY_HOOKS.bak"
+      rotate_backup "$AGY_HOOKS"
       mv "$AGY_HOOKS.merged" "$AGY_HOOKS"
       echo "config/hooks.json: updated gemini-guard / gemini-audit hooks (backup: hooks.json.bak)."
     else
@@ -163,7 +173,7 @@ else
     fi
   else
     rm -f "$AGY_HOOKS.merged"
-    echo "Warning: config/hooks.json is not valid JSON (or disk full); hooks were not merged in."
+    echo "Warning: config/hooks.json could not be updated (invalid JSON or disk full); your file was left untouched."
   fi
 fi
 

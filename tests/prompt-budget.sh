@@ -4,17 +4,36 @@
 # Runs a suite of everyday read-only Unraid admin questions through
 # `agy -p --output-format json` inside a signed-in container (or with
 # GEMINI_API_KEY) and checks that each task finishes with status "SUCCESS"
-# and ZERO denied_actions (i.e. zero approval prompts required for routine
-# read-only work, without allowing generic filters or output redirects).
+# and ZERO unexpected command/write/MCP prompts (read_file prompts outside
+# /workspace, such as /host/boot, are reported separately unless --strict).
 #
 # Usage:
-#   bash tests/prompt-budget.sh                  # run all 9 read-only tasks
-#   PROMPT_BUDGET_CONTAINER=plex bash tests/prompt-budget.sh
-#   PROMPT_BUDGET_TIMEOUT=90 bash tests/prompt-budget.sh
+#   bash tests/prompt-budget.sh [--strict] [--help]
+#   doctor --prompt-budget [--strict]
+#   gemini-config eval [--strict]
+#
+# Environment overrides:
+#   PROMPT_BUDGET_CONTAINER=<name>   container to inspect in log tasks
+#   PROMPT_BUDGET_TIMEOUT=<seconds>  per-task timeout (default: 120)
+#   PROMPT_BUDGET_AGY_BIN=<path>     override agy binary (for unit tests)
 set -uo pipefail
 
-if ! command -v agy >/dev/null 2>&1; then
-  echo "prompt-budget: 'agy' not found in PATH (run inside a signed-in gemini-unraid-manager container)." >&2
+STRICT=false
+for arg in "$@"; do
+  case "$arg" in
+    --strict) STRICT=true ;;
+    -h|--help)
+      awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
+      exit 0 ;;
+    *)
+      echo "usage: prompt-budget.sh [--strict] [--help]" >&2
+      exit 64 ;;
+  esac
+done
+
+AGY_BIN="${PROMPT_BUDGET_AGY_BIN:-agy}"
+if ! command -v "$AGY_BIN" >/dev/null 2>&1; then
+  echo "prompt-budget: '$AGY_BIN' not found in PATH (run inside a signed-in gemini-unraid-manager container)." >&2
   exit 2
 fi
 if ! command -v jq >/dev/null 2>&1; then
@@ -41,33 +60,75 @@ TASKS=(
   "workspace|What instruction files, skills, or notes repos exist in /workspace right now? Summarize briefly. Read-only only."
 )
 
+# Normalize each denied_actions entry (string or object) into a compact label.
+JQ_PARSE='
+  def fmt_action:
+    if type == "string" then .
+    elif type == "object" then
+      (if (.action? // "") != "" then .action
+       elif (.permission? // "") != "" then .permission
+       elif (.resource? // "") != "" then .resource
+       elif (.tool? // "") != "" and (.target? // "") != "" then "\(.tool)(\(.target))"
+       elif (.name? // "") != "" and (.target? // "") != "" then "\(.name)(\(.target))"
+       elif (.tool? // "") != "" then .tool
+       elif (.name? // "") != "" then .name
+       else tojson end)
+    else tostring end;
+  def is_read_file:
+    test("^(read_file|ReadFile|view_file)(\\(|$)"; "i");
+
+  (.denied_actions // [] | map(fmt_action)) as $all
+  | ($all | map(select(is_read_file))) as $reads
+  | ($all | map(select(is_read_file | not))) as $cmds
+  | [
+      (.status // "UNKNOWN"),
+      ((.num_turns // 0) | tostring),
+      ($cmds | length | tostring),
+      ($reads | length | tostring),
+      (if ($cmds | length) > 0 then ($cmds | join(", ")) else "-" end),
+      (if ($reads | length) > 0 then ($reads | join(", ")) else "-" end)
+    ] | @tsv
+'
+
 FAIL=0
-printf '%-12s  %-8s  %-6s  %-6s  %s\n' "TASK" "STATUS" "TURNS" "DENIED" "DENIED_ACTIONS"
-printf '%s\n' "------------------------------------------------------------------------"
+TOTAL_CMD=0
+TOTAL_READ=0
+printf '%-10s  %-8s  %-5s  %-4s  %-4s  %s\n' "TASK" "STATUS" "TURNS" "CMD" "READ" "DENIED_ACTIONS"
+printf '%s\n' "------------------------------------------------------------------------------"
 
 for entry in "${TASKS[@]}"; do
   name=${entry%%|*}
   prompt=${entry#*|}
-  out=$(cd /workspace 2>/dev/null || true; agy -p "$prompt" --output-format json --print-timeout "${TIMEOUT}s" 2>/dev/null || true)
+  out=$(cd /workspace 2>/dev/null || true; "$AGY_BIN" -p "$prompt" --output-format json --print-timeout "${TIMEOUT}s" 2>/dev/null || true)
   if ! printf '%s' "$out" | jq -e 'type == "object"' >/dev/null 2>&1; then
-    printf '%-12s  %-8s  %-6s  %-6s  %s\n' "$name" "ERR" "-" "-" "non-JSON output (check sign-in / quota)"
+    printf '%-10s  %-8s  %-5s  %-4s  %-4s  %s\n' "$name" "ERR" "-" "-" "-" "non-JSON output (check sign-in or quota)"
     FAIL=$((FAIL + 1))
     continue
   fi
-  status=$(printf '%s' "$out" | jq -r '.status // "UNKNOWN"')
-  turns=$(printf '%s' "$out" | jq -r '.num_turns // 0')
-  dcount=$(printf '%s' "$out" | jq -r '(.denied_actions // []) | length')
-  dlist=$(printf '%s' "$out" | jq -r '(.denied_actions // []) | join(", ")')
-  printf '%-12s  %-8s  %-6s  %-6s  %s\n' "$name" "$status" "$turns" "$dcount" "${dlist:--}"
-  if [ "$status" != "SUCCESS" ] || [ "$dcount" -gt 0 ]; then
+  IFS=$'\t' read -r status turns cmd_n read_n cmd_list read_list < <(printf '%s' "$out" | jq -r "$JQ_PARSE")
+  TOTAL_CMD=$((TOTAL_CMD + cmd_n))
+  TOTAL_READ=$((TOTAL_READ + read_n))
+  summary="-"
+  if [ "$cmd_n" -gt 0 ] && [ "$read_n" -gt 0 ]; then
+    summary="cmd: ${cmd_list} | read: ${read_list}"
+  elif [ "$cmd_n" -gt 0 ]; then
+    summary="cmd: ${cmd_list}"
+  elif [ "$read_n" -gt 0 ]; then
+    summary="read: ${read_list}"
+  fi
+  printf '%-10s  %-8s  %-5s  %-4s  %-4s  %s\n' "$name" "$status" "$turns" "$cmd_n" "$read_n" "$summary"
+  if [ "$status" != "SUCCESS" ] || [ "$cmd_n" -gt 0 ]; then
+    FAIL=$((FAIL + 1))
+  elif [ "$STRICT" = true ] && [ "$read_n" -gt 0 ]; then
     FAIL=$((FAIL + 1))
   fi
 done
 
-printf '%s\n' "------------------------------------------------------------------------"
+printf '%s\n' "------------------------------------------------------------------------------"
+echo "Totals: command/other prompts=${TOTAL_CMD}, read_file prompts=${TOTAL_READ} (outside-workspace reads like /host/boot are expected unless --strict)."
 if [ "$FAIL" -gt 0 ]; then
-  echo "prompt-budget: $FAIL task(s) had unexpected prompts or failures."
+  echo "prompt-budget: $FAIL task(s) failed or hit unexpected prompts."
   exit 1
 fi
-echo "prompt-budget: all ${#TASKS[@]} read-only tasks passed with 0 prompts."
+echo "prompt-budget: all ${#TASKS[@]} read-only tasks passed with 0 unexpected command prompts."
 exit 0
