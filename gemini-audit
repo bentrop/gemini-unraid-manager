@@ -1,0 +1,238 @@
+#!/bin/bash -p
+# gemini-audit — dual-protocol audit hook for Antigravity CLI (`agy`) and
+# Gemini CLI (`gemini`): one clean, secret-redacted line per event in the audit
+# log, so the user can see afterwards what the agent did and why.
+#
+# Where each line goes:
+#   1. this container's Docker log (PID 1's stdout): Docker tab -> Logs.
+#   2. the guardian, if mounted (/run/guardian/audit.sock): writes the line to
+#      its own Docker log and to the Unraid syslog (Tools -> System Log), where
+#      the agent cannot edit or erase it. See guardian-audit.
+#
+# Layout:
+#   gemini-audit <time> <event> <tool> [key=value ...] :: <what>
+#
+# Never logged: file contents, command output, or user prompt text.
+# Passwords, tokens, API keys (including AIza...), and URL credentials are
+# redacted best-effort; control & bidi characters are stripped.
+#
+# Modes:
+#   (default)                       hook mode (reads JSON from stdin)
+#   --guard <blocked|asks> <reason> called by gemini-guard with the hook payload
+#   --notice                        container start/stop notice (always logs,
+#                                   even when AUDIT_LOG=false)
+#
+# Switch: AUDIT_LOG=false in /proc/1/environ (container settings only — never
+# the hook's own env). Even when off, agy hooks still emit their required JSON
+# response (`{"decision":"allow"}` for PreToolUse, `{}` otherwise) so tool
+# execution is never broken.
+set -uo pipefail
+
+guard_decision=""
+guard_reason=""
+notice=0
+if [ "${1:-}" = "--guard" ]; then
+  guard_decision=${2:-}
+  guard_reason=${3:-}
+elif [ "${1:-}" = "--notice" ]; then
+  notice=1
+fi
+
+# Installed: fixed paths, PATH and HOME (-ef is a shell builtin).
+if [ "$0" -ef /usr/local/bin/gemini-audit ]; then
+  SINK=/proc/1/fd/1
+  SOCK=/run/guardian/audit.sock
+  STATE=/dev/shm/gemini-audit
+  ENVIRON=/proc/1/environ
+  PATH=/usr/bin:/bin:/usr/sbin:/sbin
+  HOME=/nonexistent
+else
+  SINK="${GEMINI_AUDIT_SINK:-/proc/1/fd/1}"
+  SOCK="${GEMINI_AUDIT_SOCK:-/run/guardian/audit.sock}"
+  STATE="${GEMINI_AUDIT_STATE:-/dev/shm/gemini-audit-$(id -u)}"
+  ENVIRON="${GEMINI_AUDIT_ENVIRON:-/proc/1/environ}"
+fi
+
+input=$(cat)
+
+# Detect CLI protocol & event name so stdout contract is ALWAYS honored.
+meta=$(printf '%s' "$input" | jq -r '
+  if type == "object" then
+    (if has("hookEventName") or has("toolCall") then "agy" else "gemini" end)
+    + "\t" + ((.hookEventName // .hook_event_name // "") | tostring)
+  else "invalid\t" end
+' 2>/dev/null || printf 'invalid\t')
+proto=${meta%%$'\t'*}
+evname=${meta#*$'\t'}
+
+emit_hook_reply() {
+  local ok="$1"
+  # --guard and --notice never print hook protocol JSON to stdout.
+  if [ -n "$guard_decision" ] || [ "$notice" = 1 ]; then
+    return 0
+  fi
+  if [ "$proto" = "agy" ]; then
+    if [ "$evname" = "PreToolUse" ]; then
+      if [ "$ok" = 0 ]; then
+        echo '{"decision":"allow"}'
+      else
+        echo '{"decision":"deny","reason":"gemini-audit: could not record tool call; blocking to be safe."}'
+      fi
+    else
+      echo '{}'
+    fi
+  elif [ "$proto" = "invalid" ]; then
+    echo "gemini-audit: hook input was not valid JSON." >&2
+    echo '{"decision":"deny","reason":"gemini-audit: hook input was not valid JSON; blocking to be safe."}'
+  fi
+}
+
+# Check AUDIT_LOG switch in /proc/1/environ (skipped for --notice).
+if [ "$notice" = 0 ]; then
+  case "$(tr '\0' '\n' < "$ENVIRON" 2>/dev/null | sed -n 's/^AUDIT_LOG=//p' | tail -n 1)" in
+    false|False|FALSE|no|off|0)
+      emit_hook_reply 0
+      exit 0 ;;
+  esac
+fi
+
+read -r -d '' FORMAT <<'JQ'
+  def clean: tostring | .[0:4000] | explode
+    | map(if . < 32 or (. >= 127 and . <= 159) or . == 8206 or . == 8207 or . == 8232 or . == 8233
+             or (. >= 8234 and . <= 8238) or (. >= 8294 and . <= 8297) then 32 else . end)
+    | implode;
+  def redact:
+    gsub("(?<a>[a-zA-Z][a-zA-Z0-9+.-]*://)[^/@\\s:]+:[^/@\\s]+@"; "\(.a)[redacted]@")
+    | gsub("(?i)(?<k>authorization|token|secret|passw(or)?d|passwd|api[_-]?key|apikey|access[_-]?key|private[_-]?key|client[_-]?secret)(?<s>[\"']?\\s*[=:]\\s*[\"']?)(?<v>(bearer|basic)\\s+)?[^\\s\"'&;|,]+"; "\(.k)\(.s)\(.v // "")[redacted]")
+    | gsub("(?i)(?<k>(^|\\s)--?[a-z-]*(token|secret|passw(or)?d|passwd|api[_-]?key|apikey)\\s+)[\"']?[^\\s\"'&;|]+[\"']?"; "\(.k)[redacted]")
+    | gsub("(?i)(?<k>\\b(bearer|basic)\\s+)[A-Za-z0-9._~+/=-]{8,}"; "\(.k)[redacted]")
+    | gsub("(?<o>(^|\\s)(-u|--user)[ =])(?![0-9]+:[0-9]+(\\s|$))[^\\s:]+:[^\\s]+"; "\(.o)[redacted]")
+    | gsub("\\b(AIza[0-9A-Za-z_-]{20,}|sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[abpr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,})"; "[redacted]");
+  def cut($n): if length > $n
+    then .[0:($n * 3 / 4 | floor)] + " ...[" + ((length - $n) | tostring) + " chars]... " + .[(length - ($n / 4 | floor)):]
+    else . end;
+  def short($n): if length > $n then .[0:$n] + "..." else . end;
+  def lines: if type != "string" or . == "" then 0
+    else (split("\n") | length) - (if endswith("\n") then 1 else 0 end) end;
+  def q: "\"" + (clean | redact | short(160) | gsub("\""; "'")) + "\"";
+
+  (if has("toolCall") or has("hookEventName") then "agy" else "gemini" end) as $proto
+  | (.hookEventName // .hook_event_name // "") as $ev
+  | (.conversationId // .session_id // "-" | tostring) as $sess
+  | (if $proto == "agy" then (.toolCall.name // "") else (.tool_name // "") end) as $tool
+  | (if $proto == "agy" then (.toolCall.id // "") else (.tool_use_id // "") end | tostring) as $call
+  | (if $proto == "agy" then (.toolCall.args // {}) else (.tool_input // {}) end) as $raw_i
+  | (if ($raw_i | type) == "object" then $raw_i else {} end) as $i
+
+  | (if $tool == "run_command" or $tool == "run_shell_command" then ($i.CommandLine // $i.command // "")
+     elif $tool == "write_file" or $tool == "write_to_file" then
+       "\($i.Path // $i.TargetFile // $i.file_path // $i.path // "") (\(($i.Content // $i.content // "") | length) chars, \(($i.Content // $i.content // "") | lines) lines)"
+     elif $tool == "edit_file" or $tool == "replace" or $tool == "replace_file_content" or $tool == "multi_replace_file_content" then
+       "\($i.Path // $i.TargetFile // $i.file_path // $i.path // "") (\(($i.Target // $i.old_string // "") | lines) lines -> \(($i.Replacement // $i.new_string // "") | lines) lines)"
+     elif $tool == "read_file" or $tool == "view_file" then
+       ($i.Path // $i.AbsolutePath // $i.file_path // $i.path // "")
+     elif $tool == "delete_file" or $tool == "move_file" or $tool == "rename_file" then
+       "\($i.Path // $i.Source // $i.OldPath // $i.path // "")\(if ($i.Destination // $i.NewPath // "") != "" then " -> " + ($i.Destination // $i.NewPath) else "" end)"
+     elif $tool == "search_web" or $tool == "google_web_search" then ($i.query // "")
+     elif $tool == "web_fetch" then ($i.url // $i.prompt // "")
+     elif $tool == "call_mcp_tool" then "\($i.ServerName // "?")/\($i.ToolName // "?")"
+     elif $tool == "invoke_subagent" then "\($i.TypeName // "subagent"): \($i.Role // "")"
+     elif $tool != "" then "(" + ($i | keys | join(", ")) + ")"
+     else "" end) as $what
+
+  | (if ($tool == "run_command" or $tool == "run_shell_command") and (($i.toolSummary // $i.description // "") != "")
+     then " why=" + (($i.toolSummary // $i.description) | q) else "" end) as $why
+
+  | (if ($ev == "PostToolUse" or $ev == "AfterTool") and ((.error // "") | tostring) != "" then
+       "error=" + ((.error | tostring | split("\n")[0]) | q)
+     elif $ev == "PostToolUseFailure" then
+       "error=" + (((.error // "failed") | tostring | split("\n")[0]) | q)
+     else "" end) as $failure
+
+  | (if $guard != "" then "guard-" + $guard
+     elif $ev == "SessionStart" or $ev == "SessionEnd" or $ev == "Stop" then "session"
+     elif $ev == "PreToolUse" or $ev == "BeforeTool" then "wants"
+     elif $ev == "PostToolUse" or $ev == "AfterTool" then (if $failure != "" then "failed" else "done" end)
+     elif $ev == "PostToolUseFailure" then "failed"
+     elif $ev == "ConfigChange" then "config"
+     else ($ev | ascii_downcase) end) as $word
+
+  | [ "gemini-audit",
+      (now | strflocaltime("%Y-%m-%d %H:%M:%S")),
+      $word,
+      (if $tool != "" then ($tool | clean | short(60)) else "-" end),
+      "session=" + ($sess | clean | .[0:8]),
+      (if $call != "" then "call=" + ($call | clean | .[-8:]) else empty end),
+      (if $failure != "" then $failure else empty end),
+      (if $guard != "" then "reason=" + ($greason | q) else empty end),
+      (if $ev == "SessionStart" and (.modelName // .model // "") != "" then "model=" + ((.modelName // .model) | clean | short(60)) else empty end),
+      (if $ev == "Stop" and (.terminationReason // "") != "" then "end=" + (.terminationReason | clean) else empty end),
+      (if $ev == "SessionEnd" and (.reason // "") != "" then "end=" + (.reason | clean) else empty end),
+      (if $ev == "ConfigChange" then "source=" + (.source // "container" | clean) else empty end),
+      (if $ev == "ConfigChange" then ":: " + (.file_path // "" | clean | redact | cut(300))
+       elif $tool != "" then ":: " + ($what | tostring | length as $total
+         | (if $total > 3000 then .[0:2000] + " " + .[-1000:] else . end)
+         | clean | redact
+         | if length > 700 then .[0:525] + " ...[" + ((([$total, length] | max) - 700) | tostring) + " chars]... " + .[-175:] else . end)
+         + $why
+       else empty end)
+    ] | join(" ")
+
+  | . as $line
+  | (($call | gsub("[^A-Za-z0-9_-]"; "")) as $c
+     | if $c == "" then "-"
+       elif $guard != "" then "guard-" + $c
+       elif $ev == "PostToolUse" or $ev == "AfterTool" or $ev == "PostToolUseFailure" then "outcome-" + $c
+       elif $ev == "PreToolUse" or $ev == "BeforeTool" then "wants-" + $c
+       else "-" end),
+    $line
+JQ
+
+out=$(printf '%s' "$input" | jq -r \
+  --arg guard "$guard_decision" --arg greason "$guard_reason" \
+  "$FORMAT" 2>/dev/null) || out=""
+dedup="" line=""
+{ IFS= read -r dedup; IFS= read -r line; } <<< "$out"
+
+# Small RAM dedup state so duplicate hook invocations for the same call log once.
+if [ -n "$line" ] && mkdir -p "$STATE" 2>/dev/null; then
+  if [ "$evname" = "SessionStart" ] || [ $((RANDOM % 200)) -eq 0 ]; then
+    find "$STATE" -mindepth 1 -mmin +60 -delete 2>/dev/null || true
+  fi
+  if [ -n "$dedup" ] && [ "$dedup" != "-" ]; then
+    if ! mkdir "$STATE/$dedup" 2>/dev/null && [ -d "$STATE/$dedup" ]; then
+      emit_hook_reply 0
+      exit 0
+    fi
+  fi
+fi
+
+unreadable=0
+if [ -z "$line" ]; then
+  line="gemini-audit $(date '+%Y-%m-%d %H:%M:%S') unreadable - :: hook input was not valid JSON (${#input} characters)"
+  unreadable=1
+fi
+# Atomic pipe write (<= 3900 bytes < 4096 PIPE_BUF) and within guardian's 4000 B cap.
+line=$(LC_ALL=C; printf '%s' "${line:0:3900}")
+
+written=1
+if printf '%s\n' "$line" 2>/dev/null >> "$SINK"; then
+  written=0
+fi
+if [ -S "$SOCK" ]; then
+  if printf '%s\n' "$line" | timeout 2 socat -u - "UNIX-CONNECT:$SOCK" 2>/dev/null; then
+    written=0
+  fi
+fi
+
+ok=$written
+[ "$unreadable" = 0 ] || ok=1
+
+emit_hook_reply "$ok"
+
+if [ "$proto" = "gemini" ] && [ "$ok" -ne 0 ] && [ "$evname" = "BeforeTool" ] && [ -z "$guard_decision" ] && [ "$notice" = 0 ]; then
+  echo "gemini-audit: could not record tool call; blocking to be safe." >&2
+  exit 2
+fi
+[ "$proto" = "agy" ] && [ -z "$guard_decision" ] && [ "$notice" = 0 ] && exit 0
+exit "$ok"

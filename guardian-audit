@@ -1,0 +1,99 @@
+#!/bin/bash
+# guardian-audit — the guardian's audit service, one run per connection to
+# audit.sock (started by socat in `guardian`; stdin is the connection).
+#
+# gemini-unraid-manager's gemini-audit hook sends one line per tool call.
+# This copy is the one the agent cannot erase: it goes to the guardian's own
+# Docker log (stderr; Docker tab -> guardian -> Logs) and to the Unraid syslog
+# (Tools -> System Log), neither of which the manager can write to except
+# through this socket.
+#
+# Anything can connect and send text, so every line is treated as untrusted:
+#   - one line, at most 4000 bytes, read within 2 seconds
+#   - control characters, line separators and bidirectional overrides stripped
+#   - token-bucket rate limit across all connections: AUDIT_RATE lines/s (5)
+#     and AUDIT_BYTE_RATE bytes/s (2000), burst AUDIT_BURST (12) seconds.
+#     Dropped count is reported with the next line that passes.
+#   - guardian stamps its own timestamp on the Docker log line.
+# Nothing is sent back.
+#
+# GUARDIAN_AUDIT_UNLIMITED=1: internal line from guardian-watch (skips the
+# rate limit and is prefixed "guardian"; socket lines starting with "guardian "
+# are marked "(not from gemini-audit)").
+set -uo pipefail
+
+host_path() {
+  local p=$1 t _
+  for _ in 1 2 3 4 5; do
+    t=$(readlink "/proc/1/root$p" 2>/dev/null) || break
+    case "$t" in /*) p=$t ;; *) p="$(dirname "$p")/$t" ;; esac
+  done
+  printf '/proc/1/root%s' "$p"
+}
+
+STATE="${AUDIT_STATE:-/dev/shm/gemini-guardian-audit}"
+SYSLOG_SOCKET="${AUDIT_SYSLOG_SOCKET-$(host_path /dev/log)}"
+num() { case "$1" in ''|0|*[!0-9]*) echo "$2" ;; *) echo "$1" ;; esac; }
+RATE=$(num "${AUDIT_RATE:-}" 5)
+BYTE_RATE=$(num "${AUDIT_BYTE_RATE:-}" 2000)
+BURST=$(num "${AUDIT_BURST:-}" 12)
+
+raw=$(timeout 2 head -c 4000 | head -n 1)
+line=$(printf '%s' "$raw" | jq -Rr '
+  explode
+  | map(if . < 32 or (. >= 127 and . <= 159) or . == 8206 or . == 8207 or . == 8232 or . == 8233
+           or (. >= 8234 and . <= 8238) or (. >= 8294 and . <= 8297) then 32 else . end)
+  | implode | sub("^ +"; "") | sub(" +$"; "")' 2>/dev/null) || exit 0
+[ -n "$line" ] || exit 0
+
+case "$line" in
+  "gemini-audit "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]" "[0-9][0-9]:[0-9][0-9]:[0-9][0-9]" "*)
+    line=${line#gemini-audit ????-??-?? ??:??:?? } ;;
+  "gemini-audit "*) line=${line#gemini-audit } ;;
+  *) line="(not from gemini-audit) $line" ;;
+esac
+if [ "${GUARDIAN_AUDIT_UNLIMITED:-}" = 1 ]; then
+  line="guardian $line"
+else
+  case "$line" in "guardian "*) line="(not from gemini-audit) $line" ;; esac
+fi
+
+mkdir -p "$STATE" 2>/dev/null || exit 0
+dropped=0
+if [ "${GUARDIAN_AUDIT_UNLIMITED:-}" != 1 ]; then
+  bytes=$(LC_ALL=C; printf '%s' "${#line}")
+  exec 9> "$STATE/lock"
+  flock -w 2 9 || exit 0
+  now=$(date +%s%3N)
+  lcap=$(( RATE * BURST * 1000 )); bcap=$(( BYTE_RATE * BURST * 1000 ))
+  last="" lt="" bt="" dropped=""
+  read -r last lt bt dropped 2>/dev/null < "$STATE/bucket" || true
+  case "$last" in ''|*[!0-9]*) last=$now; lt=$lcap; bt=$bcap ;; esac
+  case "$lt" in ''|*[!0-9]*) lt=$lcap ;; esac
+  case "$bt" in ''|*[!0-9]*) bt=$bcap ;; esac
+  case "$dropped" in ''|*[!0-9]*) dropped=0 ;; esac
+  elapsed=$(( now - last )); [ "$elapsed" -ge 0 ] || elapsed=0
+  lt=$(( lt + elapsed * RATE )); [ "$lt" -le "$lcap" ] || lt=$lcap
+  bt=$(( bt + elapsed * BYTE_RATE )); [ "$bt" -le "$bcap" ] || bt=$bcap
+  if [ "$lt" -lt 1000 ] || [ "$bt" -lt $(( bytes * 1000 )) ]; then
+    echo "$now $lt $bt $((dropped + 1))" > "$STATE/bucket"
+    exit 0
+  fi
+  echo "$now $((lt - 1000)) $((bt - bytes * 1000)) 0" > "$STATE/bucket"
+  exec 9>&-
+fi
+
+stamp=$(date '+%Y-%m-%d %H:%M:%S')
+emit() {
+  echo "audit $stamp $1" >&2
+  [ -n "$SYSLOG_SOCKET" ] || return 0
+  if ! timeout 2 logger --socket-errors=on --size 4096 -u "$SYSLOG_SOCKET" -t gemini-audit -p user.notice -- "$1" 2>/dev/null; then
+    if [ ! -e "$STATE/syslog-warned" ]; then
+      : > "$STATE/syslog-warned"
+      echo "audit $stamp could not write to the host syslog ($SYSLOG_SOCKET); audit lines stay in this log only." >&2
+    fi
+  fi
+}
+[ "$dropped" -eq 0 ] || emit "rate limit: $dropped audit lines dropped (over $RATE lines or $BYTE_RATE bytes a second)"
+emit "$line"
+exit 0

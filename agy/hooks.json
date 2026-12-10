@@ -12,5 +12,45 @@
         ]
       }
     ]
+  },
+  "gemini-audit": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "/usr/local/bin/gemini-audit",
+        "timeout": 5
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/local/bin/gemini-audit",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/local/bin/gemini-audit",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "/usr/local/bin/gemini-audit",
+        "timeout": 5
+      }
+    ]
   }
 }

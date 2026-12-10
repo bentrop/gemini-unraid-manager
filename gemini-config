@@ -3,11 +3,15 @@
 #
 #   gemini-config                          interactive menu (TTY) or usage
 #   gemini-config doctor                   run the full doctor self-check
+#   gemini-config allow-list               list agy permissions.allow rules (flags risky ones)
 #   gemini-config add-allow                add any missing shipped read-only allow rules to agy
+#   gemini-config remove-allow <#|rule>    remove an allow rule by 1-based number or exact rule string
+#   gemini-config reset-allow              reset agy permissions.allow back to shipped read-only defaults
 #   gemini-config permission [mode]        view or set agy toolPermission
 #                                          (request-review | proceed-in-sandbox | strict | always-proceed)
 #   gemini-config agent-mode [mode]        view or set agy agentMode
 #                                          (default | accept-edits | plan)
+#   gemini-config reload-remote            reload Remote Control daemon so settings.json edits take effect
 #   gemini-config refresh                  re-scan host and refresh GEMINI.md + ENVIRONMENT.md
 #   gemini-config remote-qr                print a scannable QR code for https://antigravity.google.com
 set -euo pipefail
@@ -22,6 +26,29 @@ usage() {
   awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
 }
 
+is_dangerous_allow_rule() {
+  case "$1" in
+    "command(*)"|"command(host)"|"command(docker)"|"command(sh)"|"command(bash)"|"command(zsh)"|"command(dash)"|"command(rm)"|"command(sudo)"|"command(env)"|"command(python)"|"command(python3)"|"command(node)"|"command(perl)"|"command(curl)"|"command(wget)"|"command(ssh)"|"write_file(*)"|"write_file(/)"|"write_file(/host/boot)"|"write_file(/root)"|"write_file(/root/.gemini)")
+      return 0 ;;
+  esac
+  return 1
+}
+
+lock_settings() {
+  local key
+  key=$(printf '%s' "$AGY_SETTINGS" | cksum | awk '{print $1}')
+  if command -v flock >/dev/null 2>&1; then
+    exec 7>"/tmp/gemini-config-${key}.lock"
+    flock -w 10 7 || true
+  fi
+}
+
+unlock_settings() {
+  if command -v flock >/dev/null 2>&1; then
+    exec 7>&- 2>/dev/null || true
+  fi
+}
+
 ensure_settings_file() {
   if [ ! -f "$AGY_SETTINGS" ]; then
     mkdir -p "$(dirname "$AGY_SETTINGS")"
@@ -33,19 +60,113 @@ ensure_settings_file() {
   fi
 }
 
-cmd_add_allow() {
+atomic_replace_settings() {
+  local tmp="$1"
+  if [ ! -s "$tmp" ] || ! jq -e 'type == "object"' "$tmp" >/dev/null 2>&1; then
+    rm -f "$tmp"
+    echo "Error: refusing to overwrite $AGY_SETTINGS with empty or invalid JSON (disk full?)." >&2
+    return 1
+  fi
+  cp "$AGY_SETTINGS" "$AGY_SETTINGS.bak" 2>/dev/null || true
+  mv "$tmp" "$AGY_SETTINGS"
+}
+
+reload_remote_daemon() {
+  if [ "${GEMINI_CONFIG_NO_RELOAD:-0}" = "1" ]; then
+    return 0
+  fi
+  if pkill -HUP -f '(^|/)agy-remote-daemon' 2>/dev/null; then
+    echo "Reloaded Remote Control daemon (new browser sessions will use the updated settings; for the tmux Console session, run 'gemini-login' or restart the container)."
+  else
+    echo "Note: restart the container (or run 'gemini-login' for tmux) if a running agy session should pick up the new settings immediately."
+  fi
+}
+
+cmd_allow_list() {
   ensure_settings_file
-  local missing
+  local count idx=0 rule danger=0
+  count=$(jq -r '(.permissions.allow // []) | length' "$AGY_SETTINGS")
+  echo "agy permissions.allow ($count rules in $AGY_SETTINGS):"
+  if [ "$count" -eq 0 ]; then
+    echo "  (empty — run 'gemini-config add-allow' to add shipped read-only rules)"
+    return 0
+  fi
+  while IFS= read -r rule; do
+    idx=$((idx + 1))
+    if is_dangerous_allow_rule "$rule"; then
+      printf '  %2d) %s   [DANGER: overly broad — remove with: gemini-config remove-allow %d]\n' "$idx" "$rule" "$idx"
+      danger=$((danger + 1))
+    else
+      printf '  %2d) %s\n' "$idx" "$rule"
+    fi
+  done < <(jq -r '(.permissions.allow // [])[]' "$AGY_SETTINGS")
+  if [ "$danger" -gt 0 ]; then
+    echo
+    echo "Warning: $danger overly broad rule(s) found. Remove them with 'gemini-config remove-allow <number>'."
+  fi
+}
+
+cmd_add_allow() {
+  lock_settings
+  ensure_settings_file
+  local missing tmp
   missing=$("$BIN_DIR/gemini-settings-merge" --agy-missing-allow "$AGY_DEFAULTS" "$AGY_SETTINGS" 2>/dev/null || true)
   if [ -z "$missing" ]; then
+    unlock_settings
     echo "agy permissions.allow already includes every shipped read-only entry."
     return 0
   fi
-  "$BIN_DIR/gemini-settings-merge" --agy-add-allow "$AGY_DEFAULTS" "$AGY_SETTINGS" > "$AGY_SETTINGS.merged"
-  cp "$AGY_SETTINGS" "$AGY_SETTINGS.bak"
-  mv "$AGY_SETTINGS.merged" "$AGY_SETTINGS"
+  tmp="$AGY_SETTINGS.merged.$$"
+  "$BIN_DIR/gemini-settings-merge" --agy-add-allow "$AGY_DEFAULTS" "$AGY_SETTINGS" > "$tmp"
+  atomic_replace_settings "$tmp"
+  unlock_settings
   echo "Added shipped read-only allow entries (backup: $AGY_SETTINGS.bak):"
   printf '%s\n' "$missing" | sed 's/^/  + /'
+  reload_remote_daemon
+}
+
+cmd_remove_allow() {
+  if [ $# -lt 1 ] || [ -z "$1" ]; then
+    echo "usage: gemini-config remove-allow <number|exact-rule>" >&2
+    echo "Run 'gemini-config allow-list' first to see rule numbers." >&2
+    exit 64
+  fi
+  lock_settings
+  ensure_settings_file
+  local target="$1" rule="" tmp="$AGY_SETTINGS.tmp.$$"
+  case "$target" in
+    *[!0-9]*)
+      rule="$target" ;;
+    *)
+      rule=$(jq -r --argjson i "$((target - 1))" '(.permissions.allow // [])[$i] // empty' "$AGY_SETTINGS")
+      if [ -z "$rule" ]; then
+        unlock_settings
+        echo "No allow rule #$target found. Run 'gemini-config allow-list' to see valid numbers." >&2
+        exit 1
+      fi ;;
+  esac
+  if ! jq -e --arg r "$rule" '((.permissions.allow // []) | index($r)) != null' "$AGY_SETTINGS" >/dev/null 2>&1; then
+    unlock_settings
+    echo "Rule not found in permissions.allow: $rule" >&2
+    exit 1
+  fi
+  jq --arg r "$rule" '.permissions.allow = ((.permissions.allow // []) | map(select(. != $r)))' "$AGY_SETTINGS" > "$tmp"
+  atomic_replace_settings "$tmp"
+  unlock_settings
+  echo "Removed allow rule: $rule (backup: $AGY_SETTINGS.bak)."
+  reload_remote_daemon
+}
+
+cmd_reset_allow() {
+  lock_settings
+  ensure_settings_file
+  local tmp="$AGY_SETTINGS.tmp.$$"
+  jq -s '.[1] | .permissions = (.permissions // {}) | .permissions.allow = (.[0].permissions.allow // [])' \
+    "$AGY_DEFAULTS" "$AGY_SETTINGS" > "$tmp"
+  atomic_replace_settings "$tmp"
+  unlock_settings
+  echo "Reset agy permissions.allow to shipped read-only defaults (backup: $AGY_SETTINGS.bak)."
+  reload_remote_daemon
 }
 
 cmd_permission() {
@@ -56,19 +177,21 @@ cmd_permission() {
     echo "Current agy toolPermission: $cur"
     return 0
   fi
-  local mode="$1"
+  local mode="$1" tmp="$AGY_SETTINGS.tmp.$$"
   case "$mode" in
     request-review|proceed-in-sandbox|strict|always-proceed) ;;
     *)
       echo "Invalid toolPermission '$mode' (expected: request-review, proceed-in-sandbox, strict, always-proceed)." >&2
       exit 64 ;;
   esac
-  cp "$AGY_SETTINGS" "$AGY_SETTINGS.bak"
-  jq --arg m "$mode" '.toolPermission = $m' "$AGY_SETTINGS" > "$AGY_SETTINGS.tmp"
-  mv "$AGY_SETTINGS.tmp" "$AGY_SETTINGS"
+  lock_settings
+  jq --arg m "$mode" '.toolPermission = $m' "$AGY_SETTINGS" > "$tmp"
+  atomic_replace_settings "$tmp"
+  unlock_settings
   echo "Updated agy toolPermission to '$mode' (backup: $AGY_SETTINGS.bak)."
   [ "$mode" = "always-proceed" ] && echo "Warning: always-proceed skips interactive approval for most commands."
   [ "$mode" = "strict" ] && echo "Note: strict prompts on every tool call including file reads and ignores permissions.allow."
+  reload_remote_daemon
   return 0
 }
 
@@ -80,7 +203,7 @@ cmd_agent_mode() {
     echo "Current agy agentMode: $cur"
     return 0
   fi
-  local mode="$1" raw=""
+  local mode="$1" raw="" tmp="$AGY_SETTINGS.tmp.$$"
   case "$mode" in
     default|"")   raw="" ;;
     accept-edits) raw="accept-edits" ;;
@@ -94,10 +217,12 @@ cmd_agent_mode() {
       echo "Invalid agentMode '$mode' (expected: default, accept-edits, plan)." >&2
       exit 64 ;;
   esac
-  cp "$AGY_SETTINGS" "$AGY_SETTINGS.bak"
-  jq --arg m "$raw" '.agentMode = $m' "$AGY_SETTINGS" > "$AGY_SETTINGS.tmp"
-  mv "$AGY_SETTINGS.tmp" "$AGY_SETTINGS"
+  lock_settings
+  jq --arg m "$raw" '.agentMode = $m' "$AGY_SETTINGS" > "$tmp"
+  atomic_replace_settings "$tmp"
+  unlock_settings
   echo "Updated agy agentMode to '${mode}' (saved as \"${raw}\"; backup: $AGY_SETTINGS.bak)."
+  reload_remote_daemon
 }
 
 cmd_remote_qr() {
@@ -112,29 +237,42 @@ cmd_remote_qr() {
 interactive_menu() {
   while true; do
     echo
-    echo "Gemini Unraid Manager — Configuration Helper"
+    echo "Gemini Unraid Manager - Configuration Helper"
     echo "  1) Run doctor self-check"
-    echo "  2) Add missing shipped read-only allow rules (agy)"
-    echo "  3) Set agy toolPermission (currently: $(jq -r 'if has("toolPermission") then .toolPermission else "request-review" end' "$AGY_SETTINGS" 2>/dev/null || echo unknown))"
-    echo "  4) Set agy agentMode (currently: $(jq -r 'if has("agentMode") then (if .agentMode == "" then "default" else .agentMode end) else "unset" end' "$AGY_SETTINGS" 2>/dev/null || echo unknown))"
-    echo "  5) Refresh GEMINI.md & ENVIRONMENT.md now"
-    echo "  6) Show Remote Control QR code (https://antigravity.google.com)"
+    echo "  2) List agy allow rules (and flag risky broad rules)"
+    echo "  3) Add missing shipped read-only allow rules (agy)"
+    echo "  4) Remove an agy allow rule (undo a wrong 'Always allow')"
+    echo "  5) Reset agy allow rules back to safe shipped defaults"
+    echo "  6) Set agy toolPermission (currently: $(jq -r 'if has("toolPermission") then .toolPermission else "request-review" end' "$AGY_SETTINGS" 2>/dev/null || echo unknown))"
+    echo "  7) Set agy agentMode (currently: $(jq -r 'if has("agentMode") then (if .agentMode == "" then "default" else .agentMode end) else "unset" end' "$AGY_SETTINGS" 2>/dev/null || echo unknown))"
+    echo "  8) Refresh GEMINI.md & ENVIRONMENT.md now"
+    echo "  9) Show Remote Control QR code (https://antigravity.google.com)"
     echo "  q) Quit"
     printf '> '
     IFS= read -r choice || break
     case "$choice" in
       1) "$BIN_DIR/doctor" || true ;;
-      2) cmd_add_allow ;;
-      3)
+      2) cmd_allow_list ;;
+      3) cmd_add_allow ;;
+      4)
+        cmd_allow_list
+        printf 'Enter rule number or exact rule string to remove (Enter to cancel): '
+        IFS= read -r r || break
+        if [ -n "$r" ]; then cmd_remove_allow "$r" || true; fi ;;
+      5)
+        printf 'Reset permissions.allow to shipped read-only defaults? [y/N]: '
+        IFS= read -r yn || break
+        case "$yn" in y|Y|yes|YES) cmd_reset_allow ;; *) echo "Cancelled." ;; esac ;;
+      6)
         printf 'Choose mode [request-review / proceed-in-sandbox / strict / always-proceed]: '
         IFS= read -r m || break
         if [ -n "$m" ]; then cmd_permission "$m" || true; fi ;;
-      4)
+      7)
         printf 'Choose mode [default / accept-edits / plan]: '
         IFS= read -r m || break
         if [ -n "$m" ]; then cmd_agent_mode "$m" || true; fi ;;
-      5) "$BIN_DIR/generate-gemini-md.sh" ;;
-      6) cmd_remote_qr ;;
+      8) "$BIN_DIR/generate-gemini-md.sh" ;;
+      9) cmd_remote_qr ;;
       q|Q) break ;;
       *) echo "Unknown choice: $choice" ;;
     esac
@@ -148,13 +286,17 @@ case "${1:-}" in
     else
       usage
     fi ;;
-  doctor)     shift; exec "$BIN_DIR/doctor" "$@" ;;
-  add-allow)  shift; cmd_add_allow "$@" ;;
-  permission) shift; cmd_permission "$@" ;;
-  agent-mode) shift; cmd_agent_mode "$@" ;;
-  refresh)    exec "$BIN_DIR/generate-gemini-md.sh" ;;
-  remote-qr)  cmd_remote_qr ;;
-  -h|--help)  usage ;;
+  doctor)        shift; exec "$BIN_DIR/doctor" "$@" ;;
+  allow-list)    shift; cmd_allow_list "$@" ;;
+  add-allow)     shift; cmd_add_allow "$@" ;;
+  remove-allow)  shift; cmd_remove_allow "$@" ;;
+  reset-allow)   shift; cmd_reset_allow "$@" ;;
+  permission)    shift; cmd_permission "$@" ;;
+  agent-mode)    shift; cmd_agent_mode "$@" ;;
+  reload-remote) reload_remote_daemon ;;
+  refresh)       exec "$BIN_DIR/generate-gemini-md.sh" ;;
+  remote-qr)     cmd_remote_qr ;;
+  -h|--help)     usage ;;
   *)
     echo "Unknown subcommand: $1" >&2
     usage >&2

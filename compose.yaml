@@ -85,6 +85,8 @@ services:
       GEMINI_LANG: ""
       # Optional model override (e.g. gemini-2.5-pro). Empty = CLI default.
       GEMINI_MODEL: ""
+      # One-line audit log per tool call (Docker logs + guardian/Unraid syslog). Set "false" to turn off.
+      AUDIT_LOG: "true"
       # Resume last conversation on container start (--continue for agy, --resume for gemini)
       CONTINUE: "true"
       TMUX_SESSION: main

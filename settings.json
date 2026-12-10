@@ -25,6 +25,30 @@
             "timeout": 10000
           }
         ]
+      },
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "name": "gemini-audit",
+            "type": "command",
+            "command": "/usr/local/bin/gemini-audit",
+            "timeout": 5000
+          }
+        ]
+      }
+    ],
+    "AfterTool": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "name": "gemini-audit",
+            "type": "command",
+            "command": "/usr/local/bin/gemini-audit",
+            "timeout": 5000
+          }
+        ]
       }
     ]
   }

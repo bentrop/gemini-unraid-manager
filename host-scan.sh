@@ -73,6 +73,7 @@ echo "::SHARES::$(printf "%s\n" "$shares" | sed "/^$/d" | tr "\n" ",")"
 echo "::POOLS::$(names /boot/config/pools cfg)"
 echo "::PLUGINS::$(names /boot/config/plugins plg)"
 echo "::USERSCRIPTS::$(for d in /boot/config/plugins/user.scripts/scripts/*/; do [ -d "$d" ] || continue; f=$(basename "$d"); n=$(head -c 80 "$d/name" 2>/dev/null | tr -d "\n|:"); printf "%s:%s:%s\n" "$f" "${n:-$f}" "$(head -c 120 "$d/description" 2>/dev/null | tr "\n|" "  ")"; done | tr "\n" "|")"
+echo "::DF::$(df -hT -x tmpfs -x devtmpfs -x squashfs -x overlay 2>/dev/null | awk 'NR > 1 && ($7 == "/boot" || $7 ~ /^\/mnt\/[^/]+$/) { printf "%s %s %s/%s (%s) %s\n", $7, $2, $4, $3, $6, $5 }' | tr "\n" "|")"
 echo "::NETWORK::$(ip -br addr show 2>/dev/null | grep -v "^lo " | awk "{print \$1,\$2,\$3}" | tr "\n" ",")"
 
 if [ -n "$t" ]; then

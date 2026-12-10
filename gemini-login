@@ -115,6 +115,16 @@ print_status() {   # $1: all | warn
     return 0
   fi
   if [ "$CLI" = "agy" ]; then
+    local rc_stat=""
+    if [ -r "${AGY_RC_STATUS_FILE:-/run/agy-remote-daemon.status}" ]; then
+      rc_stat=$(head -1 "${AGY_RC_STATUS_FILE:-/run/agy-remote-daemon.status}" 2>/dev/null || true)
+    fi
+    case "$rc_stat" in
+      auth-expired:*)
+        echo "Login: Antigravity CLI (agy) — Google sign-in EXPIRED or revoked (${rc_stat#auth-expired: })."
+        echo "       Re-authenticate: open Console and run /login inside agy (or detach Ctrl-b d and run gemini-login)."
+        return 0 ;;
+    esac
     if [ "$1" = all ]; then
       if [ -d "${AGY_CONFIG_DIR:-$HOME/.gemini/antigravity-cli}" ] && [ -n "$(find "${AGY_CONFIG_DIR:-$HOME/.gemini/antigravity-cli}" -maxdepth 2 -type f \( -name '*auth*' -o -name '*cred*' -o -name '*token*' \) 2>/dev/null)" ]; then
         echo "Login: Antigravity CLI (agy) — signed in via Google account."

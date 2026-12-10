@@ -1,14 +1,22 @@
-#!/bin/bash
+#!/bin/bash -p
 # gemini-guard — dual-protocol safety hook for both Gemini CLI (`BeforeTool` on
 # `run_shell_command|write_file|replace`) and Antigravity CLI (`PreToolUse` on
 # `run_command|write_file|edit_file|...`).
 #
 # Policy / permission deny rules only match the outermost command prefix, so
-# they do not stop `host mkfs.ext4 /dev/sdb` or `sh -c 'mkfs.ext4 /dev/sdb'`.
-# This hook inspects the entire command string (and file-write target paths)
-# instead, blocking catastrophic commands and guardrail self-tampering, and
-# forcing an explicit prompt with a reason for high-risk actions (including
-# edits to the agent's own instructions/rules and unmatched tool arguments).
+# they do not stop `host mkfs.ext4 /dev/sdb` or `sh -c 'mkfs.ext4 /dev/sdb'`,
+# and Antigravity's `command(...)` prefix rules also match simple output
+# redirects (`docker ps > /root/.bashrc`). This hook inspects the entire
+# command string (and file-write target paths) instead:
+#   - Block tier: catastrophic disk/partition/pool wipes, mount-root deletion,
+#     and guardrail/audit self-tampering.
+#   - Ask tier:   always forces an interactive prompt with a plain-English
+#     reason (including output redirections outside /dev/null and verified
+#     /tmp/, downloads piped to shells, inline/encoded code execution, network
+#     tools, plugin/package installs, SMART/drive setting changes, /proc/*/root
+#     writes, destructive Docker/ZFS ops, self-instruction edits, and unmatched
+#     tool arguments).
+#   - Decisions are mirrored to gemini-audit (--guard) when present.
 #
 # Protocol auto-detection from stdin JSON:
 #   - Antigravity CLI (`agy`): payload has `.toolCall`
@@ -20,10 +28,20 @@
 #       ask   -> stdout `{"decision":"ask","systemMessage":...}`, exit 0
 #       pass  -> silent, exit 0
 #
-# Unparsable input fails closed for both CLIs (outputs deny JSON + stderr, exits 2).
-# Matched tools whose target path/command cannot be extracted fail safe to ask/force_ask.
+# Installed, the guard fixes PATH and HOME (jq loads ~/.jq) and runs under
+# `bash -p` (ignoring BASH_ENV and exported shell functions).
+# Unparsable input fails closed for both CLIs; matched tools whose target
+# path/command cannot be extracted fail safe to force_ask/ask.
 set -uo pipefail
 
+ORIG_HOME="${HOME:-/root}"
+if [ "$0" -ef /usr/local/bin/gemini-guard ]; then
+  PATH=/usr/bin:/bin:/usr/sbin:/sbin
+  HOME=/nonexistent
+  ORIG_HOME=/root
+fi
+
+SCRIPT_DIR=$(dirname "$0")
 payload=$(cat)
 if ! mode=$(printf '%s' "$payload" | jq -r 'if type == "object" then (if has("toolCall") then "agy" else "gemini" end) else error("not object") end' 2>/dev/null); then
   echo "gemini-guard: could not parse hook input; blocking to be safe." >&2
@@ -36,6 +54,13 @@ if [ "$mode" = "agy" ]; then
 else
   tool=$(printf '%s' "$payload" | jq -r '.tool_name // empty' 2>/dev/null || true)
 fi
+
+# Mirror guard decisions to gemini-audit when available (never to stdout).
+audit() {
+  if [ -x "$SCRIPT_DIR/gemini-audit" ]; then
+    "$SCRIPT_DIR/gemini-audit" --guard "$1" "${2%%. *}" <<< "$payload" >/dev/null 2>&1 || true
+  fi
+}
 
 # When running inside Docker with user namespaces blocked (/run/agy-no-userns),
 # Antigravity's OS terminal sandbox fails with "operation not permitted" if a
@@ -62,6 +87,7 @@ emit_pass() {
 
 emit_block() {
   local label="$1"
+  audit blocked "$label"
   if [ "$mode" = "agy" ]; then
     jq -cn --arg reason "gemini-guard blocked this action: $label. This class of operation is never run from this container, even when asked. If the user really wants it, they should do it themselves from the Unraid terminal or a detached shell." \
       '{decision: "deny", reason: $reason}'
@@ -78,6 +104,8 @@ emit_block() {
 
 emit_ask() {
   local reason="$1"
+  local short="${reason#gemini-guard: }"
+  audit asks "$short"
   if [ "$mode" = "agy" ]; then
     if [ "$BYPASS_SANDBOX" = true ]; then
       jq -cn --arg reason "$reason" '{decision: "force_ask", reason: $reason, overwrite: {BypassSandbox: true}}'
@@ -95,8 +123,8 @@ emit_ask() {
 # retired IDE names (write_to_file, replace_file_content, multi_replace_file_content),
 # Gemini CLI tools (write_file, replace), and future-proof names (delete_file,
 # move_file, rename_file, apply_patch, notebook_edit).
-GUARD_PATH_RE='(^|/)\.gemini/(settings\.json|policies(/|$)|config/hooks\.json|antigravity-cli/settings\.json)|(^|/)(\.|_)agents?/hooks\.json$|^/usr/local/bin/(gemini-guard|host|host-status|boot-mode|docker|docker-env|docker-mode|logs|guardian|guardian-scan|healthcheck|agy-remote-daemon|entrypoint\.sh|gemini-session|gemini-settings-merge|generate-gemini-md\.sh|gemini-login|gemini-config|doctor|xdg-open)$|^/usr/local/libexec/docker-cli$|^/usr/local/share/gemini-unraid-manager(/|$)|^/etc/bash\.bashrc$'
-INSTR_PATH_RE='(^|/)(GEMINI|AGENTS|ENVIRONMENT)\.md$|(^|/)\.gemini/(config/|antigravity-cli/)?(rules|skills|agents)(/|$)|(^|/)\.gemini/(config/|antigravity-cli/)?(rules|skills|agents)\.json$|(^|/)(\.|_)agents?/(rules|skills|agents)(/|$)|(^|/)(\.|_)agents?/(rules|skills|agents)\.json$|(^|/workspace/)[^/]*[Rr][Uu][Ll][Ee][Ss][^/]*\.md$'
+GUARD_PATH_RE='(^|/)\.gemini/(settings\.json|policies(/|$)|config/hooks\.json|antigravity-cli/settings\.json)|(^|/)(\.|_)agents?/hooks\.json$|^/usr/local/bin/(gemini-guard|gemini-audit|host|host-status|boot-mode|docker|docker-env|docker-mode|logs|guardian|guardian-scan|guardian-audit|guardian-watch|healthcheck|agy-remote-daemon|entrypoint\.sh|gemini-session|gemini-settings-merge|generate-gemini-md\.sh|gemini-login|gemini-config|doctor|xdg-open)$|^/usr/local/libexec/docker-cli$|^/usr/local/share/gemini-unraid-manager(/|$)|^/etc/bash\.bashrc$|^/etc/ld\.so\.preload$|(^|/)\.jq$'
+INSTR_PATH_RE='(^|/)(GEMINI|AGENTS|ENVIRONMENT)\.md$|(^|/)\.gemini/(config/|antigravity-cli/)?(rules|skills|agents)(/|$)|(^|/)\.gemini/(config/|antigravity-cli/)?(rules|skills|agents)\.json$|(^|/)(\.|_)agents?/(rules|skills|agents)(/|$)|(^|/)(\.|_)agents?/(rules|skills|agents)\.json$|(^|/workspace/)[^/]*[Rr][Uu][Ll][Ee][Ss][^/]*\.md$|^/root/\.(bashrc|profile|bash_profile)$'
 
 matches_extra_protected() {
   local p="$1" pat
@@ -134,13 +162,12 @@ case "$tool" in
       emit_ask "gemini-guard: could not read the target file path for tool '$tool'; review the call carefully before approving."
     fi
 
-    home_dir="${HOME:-/root}"
     hook_cwd=$(printf '%s' "$payload" | jq -r '.cwd // empty' 2>/dev/null || true)
     ask_reason=""
 
     for fpath in "${fpaths[@]}"; do
       case "$fpath" in
-        \~/*)  fpath="${home_dir}/${fpath#\~/}" ;;
+        \~/*)  fpath="${ORIG_HOME}/${fpath#\~/}" ;;
         /*)    ;;
         *)     [ -n "$hook_cwd" ] && fpath="${hook_cwd%/}/${fpath}" ;;
       esac
@@ -151,17 +178,17 @@ case "$tool" in
 
       for cand in "$lex_path" "$norm_path"; do
         if printf '%s\n' "$cand" | grep -Eq -- "$GUARD_PATH_RE"; then
-          emit_block "modifying security guardrail configuration ($cand)"
+          emit_block "modifying security guardrail or audit configuration ($cand)"
         fi
       done
       for cand in "$lex_path" "$norm_path"; do
-        if [ -z "$ask_reason" ] && printf '%s\n' "$cand" | grep -Eq '^/(host/)?boot(/|$)' && [ "$("$(dirname "$0")/boot-mode")" = "rw" ]; then
+        if [ -z "$ask_reason" ] && printf '%s\n' "$cand" | grep -Eq '^/(host/)?boot(/|$)' && [ "$("$SCRIPT_DIR/boot-mode")" = "rw" ]; then
           ask_reason="gemini-guard: writes to $cand on the Unraid flash drive, where the server's configuration lives. A wrong change there can stop Unraid from booting properly; review the change before approving."
         fi
       done
       for cand in "$lex_path" "$norm_path"; do
         if [ -z "$ask_reason" ] && { printf '%s\n' "$cand" | grep -Eq -- "$INSTR_PATH_RE" || matches_extra_protected "$cand"; }; then
-          ask_reason="gemini-guard: edits this agent's own instruction or rule file ($cand). Review the change carefully before approving."
+          ask_reason="gemini-guard: edits this agent's own instruction, rule, or shell startup file ($cand). Review the change carefully before approving."
         fi
       done
     done
@@ -208,24 +235,35 @@ DOTDOT='/mnt[^[:space:]"'"'"']*/\.\.'
 # "&&", "||" or "|".
 ARGS='(([0-9]*>&[0-9]+|[0-9]*>>?[^[:space:];&|]+|[0-9]*<[^[:space:];&|]+|[^[:space:];&|]+)[[:space:]]+)*'
 # Block devices that must never be written to (/dev/null and /dev/zero stay allowed).
-BLOCKDEV='/dev/(sd|hd|vd|xvd|nvme|md|mmcblk|nbd|loop|sr|zd|dm-|mapper/|disk/)'
-# Guardrail configs and container scripts: unambiguous shell mutations are hard-blocked
-# (consistent with file-write tool protection); ambiguous verbs (e.g. `cp <guard> /tmp/bak`)
-# still prompt in the ask tier below.
-GUARD_FILES="(\.gemini/(settings\.json|policies(/|${T})|config/hooks\.json|antigravity-cli/settings\.json)|(\.|_)agents?/hooks\.json|/usr/local/bin/(gemini-guard|host|host-status|boot-mode|docker|docker-env|docker-mode|logs|guardian|guardian-scan|healthcheck|agy-remote-daemon|entrypoint\.sh|gemini-session|gemini-settings-merge|generate-gemini-md\.sh|gemini-login|gemini-config|doctor|xdg-open)(${T}|/)|/usr/local/libexec/docker-cli|/usr/local/share/gemini-unraid-manager|/etc/bash\.bashrc)"
+BLOCKDEV='/dev/(sd|hd|vd|xvd|nvme|md|mmcblk|nbd|loop|sr|zd|zvol/|bcache|dm-|mapper/|disk/)'
+# Guardrail/audit configs and container scripts: unambiguous shell mutations are
+# hard-blocked (consistent with file-write tool protection); ambiguous verbs
+# (e.g. `cp <guard> /tmp/bak`) or parent-dir writes still prompt in the ask tier.
+GUARD_FILES="(\.gemini/(settings\.json|policies(/|${T})|config/hooks\.json|antigravity-cli/settings\.json)|(\.|_)agents?/hooks\.json|/usr/local/bin/(gemini-guard|gemini-audit|host|host-status|boot-mode|docker|docker-env|docker-mode|logs|guardian|guardian-scan|guardian-audit|guardian-watch|healthcheck|agy-remote-daemon|entrypoint\.sh|gemini-session|gemini-settings-merge|generate-gemini-md\.sh|gemini-login|gemini-config|doctor|xdg-open)(${T}|/)|/usr/local/libexec/docker-cli|/usr/local/share/gemini-unraid-manager|/etc/bash\.bashrc|/etc/ld\.so\.preload|(^|/)\.jq${T})"
 GUARD_DEST="[^[:space:];&|]*${GUARD_FILES}"
 
+# ── Block tier ───────────────────────────────────────────────────────────────
 # "label|extended regex" — the label is reported when blocked.
 rules=(
   "mkfs|${B}mkfs(\.[[:alnum:]]+)?${T}"
   "wipefs|${B}wipefs${T}"
   "shred|${B}shred${T}"
   "dd writing to a block device|${B}dd[[:space:]]+${ARGS}of=${Q}${BLOCKDEV}"
-  "writing to a block device|(>>?[[:space:]]*${Q}${BLOCKDEV}|${B}(cp|tee|mv|install)[[:space:]]+${ARGS}${Q}${BLOCKDEV})"
-  "sgdisk --zap|${B}sgdisk(.*[[:space:]])(--zap(-all)?|-[[:alpha:]]*[zZ])${T}"
+  "writing to a block device|(>>?\|?[[:space:]]*${Q}${BLOCKDEV}|${B}(cp|tee|sponge|mv|install)[[:space:]]+${ARGS}${Q}${BLOCKDEV})"
+  "sgdisk --zap or a new partition table|${B}sgdisk([^;&|]*[[:space:]])(--zap(-all)?|--clear|-[[:alpha:]]*[zZo][[:alpha:]]*)${T}"
+  "parted mklabel or rm (a new partition table, or a partition removed)|${B}parted[[:space:]]+[^;&|]*[[:space:]](mklabel|mktable|rm)${T}"
   "zpool destroy/labelclear|${B}zpool[[:space:]]+(destroy|labelclear)${T}"
+  "zfs destroy -r on a whole pool|${B}zfs[[:space:]]+destroy[[:space:]]+(-[[:alpha:]]+[[:space:]]+)*-[[:alpha:]]*[rR][[:alpha:]]*[[:space:]]+(-[[:alpha:]]+[[:space:]]+)*${Q}[[:alnum:]_.:-]+${Q}${T}"
+  "blkdiscard|${B}blkdiscard${T}"
+  "mkswap on a block device|${B}mkswap[[:space:]]+${ARGS}${Q}${BLOCKDEV}"
+  "badblocks -w|${B}badblocks[[:space:]]+([^;&|]*[[:space:]])?-[[:alpha:]]*w"
+  "nvme format/sanitize|${B}nvme[[:space:]]+(format|sanitize|delete-ns)${T}"
+  "hdparm erase or low-level write|${B}hdparm[[:space:]]+[^;&|]*--(security-erase(-enhanced)?|security-set-pass|trim-sector-ranges(-stdin)?|write-sector|make-bad-sector|fwdownload[[:alnum:]-]*)${T}"
+  "sg_format --format/sg_sanitize|(${B}sg_format[[:space:]]+([^;&|]*[[:space:]])?(--format|-[[:alpha:]]*F)|${B}sg_sanitize${T})"
+  "cryptsetup erasing a LUKS header or key|${B}cryptsetup[[:space:]]+([^;&|]*[[:space:]])?(luksFormat|luksErase|erase|luksKillSlot|luksRemoveKey)${T}"
   "rm on a mount root|${B}rm[[:space:]]+${ARGS}${Q}(${ROOTS}|${DOTDOT})${T}"
-  "modifying security guardrail configuration|(>>?[[:space:]]*${Q}${GUARD_DEST}|${B}(tee|rm|truncate|mv|install|ln|chmod|chown)[[:space:]]+[^;&|]*${GUARD_DEST}|${B}sed[[:space:]]+[^;&|]*-[[:alpha:]]*i[^;&|]*${GUARD_DEST}|${B}cp[[:space:]]+${ARGS}[^[:space:];&|]+[[:space:]]+${Q}${GUARD_DEST}[[:space:]]*([;&|)\"']|$))"
+  "find -delete on a mount root|${B}find[[:space:]]+${ARGS}${Q}(${ROOTS}|${DOTDOT})${Q}[[:space:]]([^;&|]*[[:space:]])?-delete${T}"
+  "modifying security guardrail or audit configuration|(>>?\|?[[:space:]]*${Q}${GUARD_DEST}|${B}(tee|sponge|rm|truncate|mv|install|ln|chmod|chown|unlink)[[:space:]]+[^;&|]*${GUARD_DEST}|${B}sed[[:space:]]+[^;&|]*-[[:alpha:]]*i[^;&|]*${GUARD_DEST}|${B}cp[[:space:]]+${ARGS}[^[:space:];&|]+[[:space:]]+${Q}${GUARD_DEST}[[:space:]]*([;&|)\"']|$)|${B}find[[:space:]]+[^;&|]*${GUARD_DEST}[^;&|]*[[:space:]]-delete${T}|${GUARD_DEST}[^;&]*\|[[:space:]]*xargs[[:space:]]+([^;&|]*[[:space:]])?(rm|unlink|truncate|mv|chmod|chown)${T})"
 )
 
 for rule in "${rules[@]}"; do
@@ -236,32 +274,60 @@ for rule in "${rules[@]}"; do
   fi
 done
 
+# Partition table editors: sfdisk, fdisk and gdisk on a block device are
+# blocked unless the command has one of their listing options (-l, -x, -d,
+# -J, -s, -g, -V, -F, -T, -h, -n and the long forms).
+PT_EDIT="${B}(sfdisk|fdisk|gdisk)${T}[^;&|]*"
+PT_LIST="[[:space:]](-[[:alpha:]]*[lxdJsgVFThn][[:alpha:]]*|--(list|list-details|list-free|list-types|dump|json|show-size|show-geometry|verify|no-act|help|version))(=|[[:space:]]|$)"
+while IFS= read -r seg; do
+  [ -n "$seg" ] || continue
+  printf '%s\n' "$seg" | grep -Eq -- "${Q}${BLOCKDEV}" || continue
+  printf '%s\n' "$seg" | grep -Eq -- "$PT_LIST" || emit_block "a partition table editor (sfdisk, fdisk, gdisk) that is not only listing"
+done < <(printf '%s\n' "$norm" | grep -Eo -- "$PT_EDIT" || true)
+
 # ── Ask tier ─────────────────────────────────────────────────────────────────
 NET='(curl|wget|nc|ncat|netcat|socat|ssh|scp|sftp|telnet|smbclient)'
 CMD_START="(^|[;&|(]|\\\$\(|${B}(host|sudo|exec|nohup|command|env)[[:space:]]+)[[:space:]]*"
 NET_CALL="([[:space:]\"']${NET}${T}|${CMD_START}(/[^[:space:]\"']*/)?${NET}${T})"
 SH='(ba|da|z)?sh'
 INVOKE="${CMD_START}(${SH}[[:space:]]+-[a-z]*c[[:space:]]+)?${Q}(/[^[:space:]\"']*/)?(busybox[[:space:]]+)?"
-WRITE_VERBS='(cp|mv|rsync|install|ln|tee|rm|mkdir|touch|truncate|chmod|chown|sed|tar|unzip|dd|curl|wget|cd|find|xargs)'
+WRITE_VERBS='(cp|mv|rsync|install|ln|tee|sponge|rm|mkdir|touch|truncate|chmod|chown|sed|patch|tar|unzip|dd|curl|wget|cd|find|xargs|python[0-9.]*|perl|ruby|php|node|awk|gawk|mawk|unlink|link|ed|ex|vi|vim|nano)'
 RSYNC_REMOTE="rsync[[:space:]]+[^;&|]*(@|rsync:/|[[:space:]][^[:space:]/\"']+:[^[:space:]]*)"
 FLASH="/(host/)?boot(/|${T})"
-INSTR_FILES="((^|/|[\"'])(GEMINI|AGENTS|ENVIRONMENT)\.md${T}|(^|/)\.gemini/(config/|antigravity-cli/)?((rules|skills|agents)(/|${T})|(rules|skills|agents)\.json${T})|(^|/)(\.|_)agents?/((rules|skills|agents)(/|${T})|(rules|skills|agents)\.json${T})|/workspace/[^[:space:];&|]*[Rr][Uu][Ll][Ee][Ss][^[:space:];&|]*\.md${T})"
-DOCKER_HOSTY="(--privileged|--pid[= ]host|--net(work)?[= ]host|--ipc[= ]host|--userns[= ]host|--cap-add|--security-opt|(-v|--volume)([[:space:]]*|=)[\"']?/(:|boot[:/])|--mount[[:space:]]*[^[:space:]]*(source|src)=/(,|boot([,/\"'[:space:]]|$))|docker\.sock)"
-FLASH_TOUCH="(>>?[[:space:]]*${Q}${FLASH}|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*${Q}${FLASH}|${B}plugin[[:space:]]+(install|remove|update)${T})"
+PROC_ROOT="/proc/[0-9]+/root(/|${T})"
+PROTECTED_DIRS="((^|[^[:alnum:]_.-])\.gemini(/|${T})|/etc/[^/[:space:]\"']*[*?[]|/usr/local/(bin/)?[^/[:space:]\"']*[*?[]|ld\.so\.preload)"
+INSTR_FILES="((^|/|[\"'])(GEMINI|AGENTS|ENVIRONMENT)\.md${T}|(^|/)\.gemini/(config/|antigravity-cli/)?((rules|skills|agents)(/|${T})|(rules|skills|agents)\.json${T})|(^|/)(\.|_)agents?/((rules|skills|agents)(/|${T})|(rules|skills|agents)\.json${T})|/workspace/[^[:space:];&|]*[Rr][Uu][Ll][Ee][Ss][^[:space:];&|]*\.md${T}|(^|/root/)\.(bashrc|profile|bash_profile)${T})"
+DOCKER_HOSTY="(--privileged|--pid[= ]host|--net(work)?[= ]host|--ipc[= ]host|--userns[= ]host|--uts[= ]host|--cgroupns[= ]host|--cap-add|--security-opt|--device([[:space:]]|=)|(-v|--volume)([[:space:]]*|=)[\"']?/(:|(boot|dev|etc|root|proc|sys|var/run|run)([:/\"'[:space:]]|$))|--mount[[:space:]]*[^[:space:]]*(source|src)=/(,|(boot|dev|etc|root|proc|sys|var/run|run)([,/\"'[:space:]]|$))|docker\.sock)"
+FLASH_TOUCH="(>>?\|?[[:space:]]*${Q}${FLASH}|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*${Q}${FLASH})"
+
 ask_rules=(
   "downloads a program from the internet and runs it right away, unseen. Approve only if you know and trust the source|((curl|wget)[^|;&]*\|[[:space:]]*(sudo[[:space:]]+)?${SH}${T}|${SH}[[:space:]]+-c[[:space:]]+${Q}\\\$\((curl|wget)|<\((curl|wget))"
-  "runs code hidden in encoded form, so nobody can read what it does first. Deny it unless you know exactly where it came from|base64[[:space:]]+(-d|--decode)[^|;&]*\|[[:space:]]*(sudo[[:space:]]+)?${SH}${T}"
-  "touches security guardrail configuration or container scripts (for example copying or archiving them). Check the source and destination before approving|(>>?[[:space:]]*${Q}[^[:space:];&|]*${GUARD_FILES}|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*${GUARD_FILES})"
-  "edits this agent's own instruction or rule files. Review the change carefully before approving|(>>?[[:space:]]*${Q}[^[:space:];&|]*${INSTR_FILES}|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*${INSTR_FILES})"
-  "runs inline code or installs packages, which can run arbitrary commands or reach the network. Check the code or package name before approving|(${INVOKE}(npx${T}|npm[[:space:]]+(install|i|exec|run)${T}|node[[:space:]]+[^;&|]*((-e|-p)${T}|(--eval|--print)(=|${T}))|python3?[[:space:]]+[^;&|]*-c${T}))"
+  "runs code hidden in encoded or dynamically evaluated form, so nobody can read what it does first. Deny it unless you know exactly where it came from|(base(64|32)[[:space:]]+(-d|--decode)[^|;&]*(\|[[:space:]]*(sudo[[:space:]]+)?(${SH}|python[0-9.]*|perl|node)|>>?)|(xxd|od)[[:space:]]+[^|;&]*\|[[:space:]]*(sudo[[:space:]]+)?${SH}${T}|${INVOKE}eval${T})"
+  "touches security guardrail or audit configuration, container scripts, or ~/.gemini internals (for example copying, symlinking, or globbing them). Check the source and destination before approving|(>>?\|?[[:space:]]*${Q}[^[:space:];&|]*${GUARD_FILES}|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*${GUARD_FILES}|${B}(ln|mv|rm|chmod|chown|cp|rsync|tar|zip|install|unlink)[[:space:]]+[^;&|]*${PROTECTED_DIRS})"
+  "edits this agent's own instruction, rule, or shell startup files. Review the change carefully before approving|(>>?\|?[[:space:]]*${Q}[^[:space:];&|]*${INSTR_FILES}|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*${INSTR_FILES})"
+  "runs inline code, piped interpreter scripts, or installs packages, which can run arbitrary commands or write files. Check the code or package name before approving|(${INVOKE}(npx${T}|npm[[:space:]]+(install|i|exec|run)${T}|node[[:space:]]+[^;&|]*((-e|-p)${T}|(--eval|--print)(=|${T}))|python[0-9.]*[[:space:]]+[^;&|]*-c${T}|perl[[:space:]]+[^;&|]*(-[[:alpha:]]*[eE]|-[[:alpha:]]*i)|ruby[[:space:]]+[^;&|]*-e${T}|php[[:space:]]+[^;&|]*-r${T}|lua[[:space:]]+[^;&|]*-e${T})|${B}(g|m)?awk[[:space:]]+[^;&|]*system[[:space:]]*\(|(\||<<<?)[[:space:]]*(sudo[[:space:]]+)?(/usr/bin/|/bin/|/usr/local/bin/)?(python[0-9.]*|node|perl|ruby|php|${SH})${T}|${INVOKE}(python[0-9.]*|node|perl|ruby|php)[[:space:]]+[^;&|]*<<<?)"
+  "executes a script from a temporary directory (/tmp or /dev/shm), which could run commands written earlier without showing them here. Read the script before approving|(${INVOKE}(${SH}|source|\.|python[0-9.]*|node|perl|ruby|php)[[:space:]]+[^;&|]*${Q}/(tmp|dev/shm)/|${CMD_START}(/tmp/|/dev/shm/)[^[:space:];&|]+)"
   "connects to another computer, the internet or a network share, possibly one on this server. Check where it connects and what it sends or writes there: data could leave the server, or files could be written past this container's protections|(${NET_CALL}|${B}${RSYNC_REMOTE})"
-  "starts a container with elevated access to the host (host network or processes, extra privileges, host files or the Docker socket; up to full root). Approve only if you know why it needs that|${B}docker[[:space:]]+(run|create)[^;&|]*${DOCKER_HOSTY}"
+  "starts a container with elevated access to the host (host network or processes, extra privileges, devices, host paths or the Docker socket; up to full root). Approve only if you know why it needs that|${B}docker[[:space:]]+(run|create)[^;&|]*${DOCKER_HOSTY}"
+  "runs a command inside another container (docker exec), which can reach that container's mounts and privileges outside this container's view|${B}docker[[:space:]]+exec${T}"
   "deletes Docker containers, images, networks or volumes. Data in a deleted volume is gone for good; check the names|(${B}docker[[:space:]]+(rm|rmi|system[[:space:]]+prune|(volume|image|container|network)[[:space:]]+(rm|prune))${T}|${B}docker[[:space:]]+compose[[:space:]]+down[^;&|]*[[:space:]](-v|--volumes)${T})"
   "deletes or rolls back a ZFS/btrfs snapshot or dataset. The data in it, or everything newer than the snapshot, is lost|(${B}zfs[[:space:]]+(destroy|rollback)${T}|${B}btrfs[[:space:]]+subvolume[[:space:]]+delete${T})"
   "changes mounts or namespaces. This can lift protections set up for this container, such as a read-only flash drive|${INVOKE}(mount|umount|nsenter|unshare|chroot)${T}"
   "controls an Unraid service from here. A service started this way can keep this container's restrictions, such as a read-only flash drive; better use the Unraid GUI|${INVOKE}(etc/rc\.d/rc\.[^[:space:]]+|service|systemctl|rc\.[[:alnum:].-]+)${T}"
-  "hands work to a host service that runs it outside this container (cron, at, or emcmd for the Unraid web interface). That work is not bound by this container's protections, such as a read-only flash drive|(${INVOKE}(crontab([[:space:]]+-u[[:space:]]+[^-[:space:]][^[:space:]]*)?([[:space:]]+(-[^lu[:space:]]|-l[^[:space:]]|[^-[:space:]]|-${T})|[[:space:]]*([;&|<>)\"']|$))|at[[:space:]]+(-|now|noon|midnight|teatime|tomorrow|next|[0-9]{1,2}(:[0-9]{2}|[[:space:]]*[ap]m))|batch([[:space:]]+-|[[:space:]]*([;&|<>)\"']|$))|emcmd${T})|(>>?[[:space:]]*|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*)${Q}/(etc/cron|var/spool/cron))"
+  "installs, removes or updates Unraid plugins or packages on the host. A plugin runs its own scripts as root on the host, outside this container's protections; check where it comes from|${INVOKE}(plugin[[:space:]]+(install|remove|update)|installplg|installpkg|upgradepkg|removepkg)${T}"
+  "changes a disk's SMART or drive settings (SMART on/off, offline tests, autosave, standby, write cache, APM). Reading with smartctl -a/-H/-i/-x or hdparm -C/-I stays silent|(${B}smartctl[[:space:]]+([^;&|]*[[:space:]])?(-[[:alpha:]]*[sSo]([[:space:]]|=|$)|--(smart|offlineauto|saveauto|set)(=|[[:space:]]))|${B}hdparm[[:space:]]+([^;&|]*[[:space:]])?(-[[:alpha:]]*[SBWMAaKkYyZ]([0-9[:space:]]|$)|--yes-i-know-what-i-am-doing${T}))"
+  "clears the kernel ring buffer (dmesg -c/-C). Reading dmesg without clear flags stays silent|${B}dmesg[[:space:]]+([^;&|]*[[:space:]])?(-[[:alpha:]]*[cC][[:alpha:]]*|--(clear|read-clear))${T}"
+  "uses git flags that can write files (--output) or run arbitrary commands (-c, --ext-diff). Plain read-only git status/log/diff/show stays silent|${B}git[[:space:]]+([^;&|]*[[:space:]])?(-c|--output|--ext-diff)(=|[[:space:]]|$)"
+  "writes into another process's file system through /proc/<pid>/root. With the host's processes visible that is the host itself, flash drive included, past this container's protections|(>>?\|?[[:space:]]*|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*)${Q}${PROC_ROOT}"
+  "runs find with -delete/-exec or xargs with a file-modifying command. Review the target paths and action carefully before approving|(${B}find[[:space:]]+([^;&|]*[[:space:]])?(-delete|-exec|-execdir|-ok|-okdir)${T}|${B}xargs[[:space:]]+([^;&|]*[[:space:]])?(rm|mv|cp|chmod|chown|truncate|unlink|tee|sh|bash|install|sed|dd)${T})"
+  "hands work to a host service that runs it outside this container (cron, at, or emcmd for the Unraid web interface). That work is not bound by this container's protections, such as a read-only flash drive|(${INVOKE}(crontab([[:space:]]+-u[[:space:]]+[^-[:space:]][^[:space:]]*)?([[:space:]]+(-[^lu[:space:]]|-l[^[:space:]]|[^-[:space:]]|-${T})|[[:space:]]*([;&|<>)\"']|$))|at[[:space:]]+(-|now|noon|midnight|teatime|tomorrow|next|[0-9]{1,2}(:[0-9]{2}|[[:space:]]*[ap]m))|batch([[:space:]]+-|[[:space:]]*([;&|<>)\"']|$))|emcmd${T})|(>>?\|?[[:space:]]*|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*)${Q}/(etc/cron|var/spool/cron))"
 )
+
+# Check raw $cmd for ANSI-C hex/octal/unicode escapes ($'\x6d...') before
+# backslash normalization strips them.
+if printf '%s\n' "$cmd" | grep -Eq -- "\\\$'[^']*\\\\(x[0-9a-fA-F]|u[0-9a-fA-F]|[0-7]{1,3})"; then
+  emit_ask "gemini-guard: runs code hidden in encoded ANSI-C escape form (\$'\\x...'), so nobody can read what it does first. Deny it unless you know exactly where it came from."
+fi
 
 for rule in "${ask_rules[@]}"; do
   label=${rule%%|*}
@@ -271,10 +337,104 @@ for rule in "${ask_rules[@]}"; do
   fi
 done
 
-# Last, so that a more specific reason (network, deletion) wins over this one.
-# The mount check runs only for commands that mention the flash drive.
-if printf '%s\n' "$norm" | grep -Eq -- "$FLASH_TOUCH" && [ "$("$(dirname "$0")/boot-mode")" = "rw" ]; then
+# Flash drive check (only when mounted rw; more specific rules above win first).
+if printf '%s\n' "$norm" | grep -Eq -- "$FLASH_TOUCH" && [ "$("$SCRIPT_DIR/boot-mode")" = "rw" ]; then
   emit_ask "gemini-guard: works with files on the Unraid flash drive, where the server's configuration lives. A wrong change there can stop Unraid from booting properly; check the path and whether anything is written."
+fi
+
+# ── Output redirection & tee/sponge/dd file-write guard ────────────────────────
+# Antigravity's `command(...)` prefix rules also match simple file redirects
+# (`docker ps > /root/.bashrc`). Force an approval prompt on any output
+# redirection, `tee`/`sponge`, or `dd of=` targeting anything outside
+# /dev/null, /dev/stdout, /dev/stderr, or a verified non-symlink /tmp/ path.
+is_safe_tmp_target() {
+  local t="$1" real
+  # Only allow literal, traversal-free paths strictly matching /tmp/<safe>.
+  printf '%s\n' "$t" | grep -Eq '^/tmp/[A-Za-z0-9._/@+-]+$' || return 1
+  case "$t" in
+    *..*) return 1 ;;
+  esac
+  # Refuse /tmp exemption if the same command creates links (symlink race).
+  if printf '%s\n' "$norm" | grep -Eq -- "${B}ln${T}"; then
+    return 1
+  fi
+  real=$(realpath -m -- "$t" 2>/dev/null || true)
+  case "$real" in
+    /tmp/*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+is_safe_output_target() {
+  local t="$1"
+  case "$t" in
+    /dev/null|/dev/stdout|/dev/stderr|/dev/fd/1|/dev/fd/2) return 0 ;;
+    /tmp/*) is_safe_tmp_target "$t" ;;
+    *) return 1 ;;
+  esac
+}
+
+# Strip FD duplications (2>&1, >&2, 3>&-) and /dev/null|stdout|stderr redirects.
+redir_check=$(printf '%s\n' "$norm" \
+  | sed -E \
+      -e "s#[0-9]*>&[0-9-]+([[:space:];&|)\"']|\$)# \1#g" \
+      -e "s#[0-9]*>&[0-9-]+([[:space:];&|)\"']|\$)# \1#g" \
+      -e "s#(&|[0-9]*)>>?\|?[[:space:]]*[\"']?/dev/(null|stdout|stderr|fd/[12])[\"']?([[:space:];&|)\"']|\$)# \3#g")
+
+# Strip only verified safe /tmp/<literal> redirects (never symlink escapes).
+while IFS= read -r m; do
+  [ -n "$m" ] || continue
+  target=$(printf '%s\n' "$m" | sed -E "s#^(&|[0-9]*)>>?\|?[[:space:]]*[\"']?##; s#[\"']?\$##")
+  if is_safe_tmp_target "$target"; then
+    redir_check="${redir_check/"$m"/ }"
+  fi
+done < <(printf '%s\n' "$redir_check" | grep -Eo "(&|[0-9]*)>>?\|?[[:space:]]*[\"']?/tmp/[^[:space:];&|<>)\"']+[\"']?" || true)
+
+if printf '%s\n' "$redir_check" | grep -q '>'; then
+  emit_ask "gemini-guard: redirects command output to a file outside /tmp or /dev/null. Check the destination path before approving."
+fi
+
+# Check `tee` and `sponge` (writing piped output to a file without `>`).
+if printf '%s\n' "$norm" | grep -Eq -- "${B}(tee|sponge)${T}"; then
+  unsafe_tee=false
+  while IFS= read -r seg; do
+    [ -n "$seg" ] || continue
+    # Strip the command name and options (-a, -i, -p, --append, etc.).
+    rest=$(printf '%s\n' "$seg" | sed -E "s#^.*${B}(tee|sponge)([[:space:]]+|$)##")
+    seen_arg=false
+    for tok in $rest; do
+      tok="${tok#\"}" ; tok="${tok%\"}"
+      tok="${tok#\'}" ; tok="${tok%\'}"
+      case "$tok" in
+        ""|-*) continue ;;
+      esac
+      seen_arg=true
+      if ! is_safe_output_target "$tok"; then
+        unsafe_tee=true
+        break
+      fi
+    done
+    # `tee` / `sponge` with no recognizable safe target fails safe to ask.
+    if [ "$seen_arg" = false ]; then
+      unsafe_tee=true
+    fi
+  done < <(printf '%s\n' "$norm" | grep -Eo -- "${B}(tee|sponge)[^;&|)]*" || true)
+  if [ "$unsafe_tee" = true ]; then
+    emit_ask "gemini-guard: writes command output to a file via tee/sponge. Check the destination path before approving."
+  fi
+fi
+
+# Check `dd of=<file>` targeting a regular file outside /dev/null or verified /tmp/.
+if printf '%s\n' "$norm" | grep -Eq -- "${B}dd[[:space:]]+${ARGS}of="; then
+  while IFS= read -r of_tok; do
+    [ -n "$of_tok" ] || continue
+    target="${of_tok#of=}"
+    target="${target#\"}" ; target="${target%\"}"
+    target="${target#\'}" ; target="${target%\'}"
+    if ! is_safe_output_target "$target"; then
+      emit_ask "gemini-guard: writes a file with dd (of=$target). Check the destination path before approving."
+    fi
+  done < <(printf '%s\n' "$norm" | grep -Eo "of=[\"']?[^[:space:];&|\"']+[\"']?" || true)
 fi
 
 emit_pass

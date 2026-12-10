@@ -1,6 +1,6 @@
 #!/bin/bash
 # healthcheck — the image's Docker HEALTHCHECK, for both roles of the image:
-#   - guardian (/guardian is mounted): needs its own process and both sockets.
+#   - guardian (/guardian is mounted): needs its own process and all three sockets.
 #   - gemini-unraid-manager: needs a running interactive CLI process (agy or
 #     gemini in tmux, NOT just `agy remote-control serve`), and — once the
 #     Remote Control daemon has completed initial startup — a live daemon too.
@@ -11,7 +11,7 @@
 PIDFILE=/dev/shm/gemini-guardian.pid
 dir=/guardian
 if [ "${HEALTHCHECK_SKIP_GUARDIAN:-0}" != "1" ] && mountpoint -q "$dir"; then
-  kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null && [ -S "$dir/docker.sock" ] && [ -S "$dir/scan.sock" ]
+  kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null && [ -S "$dir/docker.sock" ] && [ -S "$dir/scan.sock" ] && [ -S "$dir/audit.sock" ]
   exit $?
 fi
 

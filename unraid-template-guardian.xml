@@ -16,13 +16,19 @@
 
 **What it lets the agent do**
 - Docker: list containers and images, read logs and stats, start, stop, restart. Everything else is refused: container inspect (shows passwords/env vars), exec, create, remove, pull, and the rest.
-- See the host read-only: system, pools, array, SMART health per disk, shares, VMs, plugins, network. Scanned at start and on request (`host-status`), at most once a minute. The scan wakes spun-down disks.
+- See the host read-only: system, pools, array, SMART health per disk, disk/flash usage, shares, VMs, plugins, network. Scanned at start and on request (`host-status`), at most once a minute. The scan wakes spun-down disks.
+- Keep the audit log: one line for every tool call, written to this container's log and the Unraid syslog where the agent cannot erase it, plus a 60-second integrity check (`guardian-watch`) that alerts if guard/audit files inside the manager are altered.
 
-The rules are built into the image. Editing this template cannot widen them. Privileged is needed for the host scan only: it enters the host's namespaces to run Unraid's own tools and reads SMART from the disks. The Docker filter itself runs without any capabilities. No network.
+The rules are built into the image. Editing this template cannot widen them. Privileged is needed for the host scan and file integrity check only: it enters the host's namespaces to run Unraid's own tools and reads SMART from the disks. The Docker filter itself runs without any capabilities. No network.
 
 **Setup**
 Install it before gemini-unraid-manager, with autostart on, and keep it above gemini-unraid-manager in the Docker tab so it starts first. Nothing to change in this template.</Overview>
   <Changes>
+### 0.4.0-beta.1
+- Added tamper-evident audit log receiver (`audit.sock` -> guardian Docker log + Unraid syslog with rate limiting) and 60-second integrity watcher (`guardian-watch`) comparing the manager's guard/audit files and `hooks.json` against the image.
+- Added disk/flash usage (`df`) to `host-scan.sh` / `host-status` (zero disk spin-up).
+- Update `gemini-unraid-manager` together with the guardian so the integrity check stays active.
+
 ### 0.2.0-beta.1
 - Initial guardian companion template, ported from mygrexit/claude-unraid-manager (socket proxy idea and first version: drxen00).
 </Changes>

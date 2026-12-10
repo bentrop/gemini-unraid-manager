@@ -55,12 +55,16 @@ Do **not** enable Privileged on `gemini-unraid-manager`. Only the guardian runs 
 Wait until both containers show as started in the Docker tab, then click `gemini-unraid-manager` → **Logs**. You should see:
 
 ```text
-Docker: through the guardian's filter (/run/guardian/docker.sock). host commands are unavailable.
-GEMINI.md generated at /workspace/GEMINI.md
+------------------------------------------------------------------------
 Gemini Unraid Manager is running (CLI: agy).
-  Attach: docker exec -it gemini-unraid-manager tmux attach -t main
-  Remote: https://antigravity.google.com (select 'gemini-unraid-manager' in the instance switcher)
+  Remote  : https://antigravity.google.com  (instance: 'gemini-unraid-manager')
+  Console : Unraid Docker tab -> Console  (or: docker exec -it gemini-unraid-manager bash)
+  Access  : Guardian proxy (/run/guardian/docker.sock)  |  Boot flash: ro
+  Audit   : on (Docker logs + guardian/Unraid syslog)
   Login: Antigravity CLI (agy) — open Console to complete Google sign-in once (or set GEMINI_API_KEY).
+  Start   : Sign in once in Console (if needed), then open WebUI / Console and ask a question
+  Tools   : detach with Ctrl-b d, then run 'doctor' or 'gemini-config'
+------------------------------------------------------------------------
 ```
 
 ## 4. First-time sign-in
@@ -90,7 +94,16 @@ Good first prompts (the agent already has `/workspace/GEMINI.md`):
 - *"Which containers are not running, and why?"*
 - *"Run `host-status` and check my pool and SMART health."* *(Note: `host-status` wakes spun-down disks.)*
 
-Read-only commands (`docker ps`, `logs <container>`, `host-status`, …) run smoothly under `request-review`. Any modifying or risky action pauses for your approval — the agent explains in 1–2 plain-English sentences what will change before the prompt appears, and `gemini-guard` adds an explicit warning on risky actions (and blocks catastrophic operations & guardrail edits outright). See [security.md](security.md#testing-gemini-guard-safely) for a 30-second self-test.
+Read-only commands (`docker ps`, `logs <container> --grep error -i`, `host-status`, …) run smoothly under `request-review`. Any modifying or risky action pauses for your approval — the agent explains in 1–2 plain-English sentences what will change before the prompt appears, and `gemini-guard` adds an explicit warning on risky actions (and blocks catastrophic operations & guardrail/audit edits outright). See [security.md](security.md#testing-gemini-guard-safely) for a 30-second self-test.
+
+### Understanding Approval Prompts
+
+When a command or file edit pauses for approval, read the actual command shown — not just the summary:
+
+- **Allow once (`y`):** Safest default for every change. Approves only this single action.
+- **Always allow:** Saves a permanent prefix rule into `~/.gemini/antigravity-cli/settings.json`. **Never click "Always allow" on `host`, `docker`, `sh`, `bash`, `rm`, or `sudo`** — a broad prefix like `command(host)` would silently approve *every* future `host ...` command (unless caught by `gemini-guard`).
+- **Deny (`n`):** Refuses the action without running it.
+- **Undo a wrong "Always allow":** Detach (`Ctrl-b` `d`) and run `gemini-config allow-list` (flags overly broad rules with `[DANGER]`), then `gemini-config remove-allow <number>` or `gemini-config reset-allow` — this also live-reloads the Remote Control daemon so browser sessions pick up the fix immediately. (`doctor` warns automatically if an overly broad rule is present.)
 
 ## 7. Give the agent more access (optional, later)
 

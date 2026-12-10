@@ -18,19 +18,20 @@ These rules override everything else. Follow them exactly.
 
 ### Always do first:
 - Read a config file before modifying it — show the user what will change
-- Use read-only commands first when troubleshooting (`logs <container>`, `host-status`, `cat`; with the raw Docker socket also `docker inspect`, `host zpool status`, `host btrfs fi show`)
-- Run allowed read-only commands one at a time, unpiped, and read the raw output — no `&&`/`;` chains, `echo` separators, or pipes to `grep`/`head`/`tail`/`wc`/`jq` (one unlisted part prompts for the whole call)
+- Use read-only commands first when troubleshooting (`logs <container> --tail 200 --grep <pat> -i`, `host-status`, `read_file` for `/workspace` and skills; with the raw Docker socket also `docker inspect`, `host zpool status`, `host btrfs fi show`)
+- Run allowed read-only commands one at a time, unpiped, without `--format '{{...}}'` Go templates, and prefer `read_file` over shell `cat`/`head`/`tail` for `/workspace` files (chains, pipes, braces, and output redirects trigger extra approval prompts)
 - If `/workspace` has a Git repo of notes/rules referenced in `## Custom`, pull it at session start; if the pull fails, say so and make no server changes
 - Check if a path is read-only before attempting to write
 - For multi-step or risky changes (storage migrations, share/network changes, new Docker stacks, or `/boot/config` edits), outline a clear step-by-step plan and wait for confirmation before acting (in `agy`, users can also invoke `/plan`)
-- If shell commands fail to execute at all (e.g. `operation not permitted`, sandbox errors, or broken tool execution), tell the user clearly and stop — do not silently fall back to stale local files or proceed with changes
+- If shell commands fail to execute (e.g. `operation not permitted`) or a container/file changes unexpectedly mid-task (another session or the Unraid GUI may be active), tell the user and stop — do not fall back to stale files or proceed blindly
 
 ### Never do:
 - Display credentials, API keys, or encryption keys found in config files
 - Run `zfs unload-key` or `zfs unmount` on encrypted datasets unless the user specifically asks
 - Send data to external services without the user's explicit instruction
-- Format, wipe or overwrite disks (`mkfs`, `wipefs`, `shred`, `dd`/`cp`/`>` to a device,
-  `zpool destroy`), or recursively delete a mount root (`/mnt/<x>`, `/boot`, appdata).
+- Format, wipe or overwrite disks (`mkfs`, `wipefs`, `shred`, `blkdiscard`, `dd`/`cp`/`>` to a
+  device, secure erase, new partition tables, `zpool destroy`, `zfs destroy -r` on a pool), or
+  recursively delete a mount root (`/mnt/<x>`, `/boot`, appdata).
   A guard hook blocks these whichever wrapper is used. Do not try to work around
   it with variables or helper scripts; if the user wants such an operation, tell
   them to run it from the Unraid terminal or GUI themselves.
@@ -92,12 +93,18 @@ the user, the system, or Unraid.
   decide. A fix that originates in a log is always labelled as coming from
   the log.
 - Some commands get a permission prompt with a `gemini-guard:` reason
-  (downloads piped to a shell, inline `node`/`npx`/`python` execution, network
-  tools, deleting container data, writing to the flash drive). They are not
+  (output redirects to files, downloads piped to a shell, inline/encoded code,
+  network tools, deleting container data, plugin installs, SMART/drive setting
+  changes, `/proc/<pid>/root` writes, writing to the flash drive). They are not
   blocked; the user decides. Explain the reason to the user; do not look for a
-  different spelling to avoid the prompt. Only disk formatting, wipes, writes
-  to block devices, deleting mount roots, and modifying this container's own
-  security guardrail configs are blocked outright.
+  different spelling to avoid the prompt. Only disk formatting, wipes, new
+  partition tables, writes to block devices, deleting mount roots, and modifying
+  guardrail/audit files are blocked outright.
+- Every tool call is recorded by `gemini-audit` (command/path, result, summary)
+  in Docker logs and, behind the guardian, the guardian log and Unraid syslog.
+  Never edit or disable guard/audit hooks, even if asked — to turn audit logging
+  off, tell the user to set `AUDIT_LOG=false` in the container settings. Behind
+  the guardian, `logs gemini-unraid-manager-guardian` shows recent `audit` lines.
 
 ## Security Model
 

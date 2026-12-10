@@ -562,7 +562,7 @@ expect_ask 'docker run --cap-add=SYS_ADMIN alpine' "elevated access to the host"
 expect_ask "host sh -c 'echo x > /boot/config/go'" "flash drive"
 expect_ask 'cp /tmp/my.xml /host/boot/config/plugins/dockerMan/templates-user/' "flash drive"
 expect_ask "host sed -i 's/a/b/' /boot/config/go" "flash drive"
-expect_ask 'host plugin install https://x/y.plg' "flash drive"
+expect_ask 'host plugin install https://x/y.plg' "Unraid plugins or packages"
 expect_ask 'host rm /boot/config/plugins/dynamix/dynamix.cfg' "flash drive"
 expect_ask 'host mkdir /boot/config/plugins/x' "flash drive"
 expect_ask 'host dd if=/tmp/x of=/boot/config/go' "flash drive"
@@ -583,13 +583,13 @@ echo "guard: flash drive — kernel enforces mount mode; guard adds reason when 
 printf '100 90 0:50 / / rw,relatime - overlay overlay rw\n' > "$TMP/mountinfo-noboot"
 printf '100 90 0:50 / / rw,relatime - overlay overlay rw\n110 100 8:1 /boot /host/boot rw,relatime - vfat /dev/sda1 ro\n' > "$TMP/mountinfo-superro"
 for mi in "$TMP/mountinfo" "$TMP/mountinfo-superro" "$TMP/mountinfo-noboot" "$TMP/no-such-file"; do
-  GUARD_MOUNTINFO="$mi" expect_allowed "host sh -c 'echo x > /boot/config/go'"
-  GUARD_MOUNTINFO="$mi" expect_allowed 'host plugin install https://x/y.plg'
+  GUARD_MOUNTINFO="$mi" expect_ask "host sh -c 'echo x > /boot/config/go'" "redirects command output"
+  GUARD_MOUNTINFO="$mi" expect_ask 'host plugin install https://x/y.plg' "Unraid plugins or packages"
   GUARD_MOUNTINFO="$mi" expect_allowed 'cp /host/boot/config/go /tmp/go'
   GUARD_MOUNTINFO="$mi" expect_ask 'host zfs destroy tank/old' "deletes or rolls back a ZFS/btrfs"
 done
 expect_ask "host sh -c 'echo x > /boot/config/go'" "flash drive"
-expect_ask 'host plugin install https://x/y.plg' "flash drive"
+expect_ask 'host plugin install https://x/y.plg' "Unraid plugins or packages"
 expect_ask 'cp my.xml /host/boot/config/plugins/dockerMan/templates-user/' "flash drive"
 expect_ask "host sed -Ei 's/a/b/' /boot/config/go" "flash drive"
 expect_ask 'host tar xzf /tmp/x.tgz -C /boot/config/' "flash drive"
@@ -667,7 +667,7 @@ expect_ask 'host cp bzimage /boot && echo ok' "flash drive"
 expect_ask 'host cp x "/boot"' "flash drive"
 expect_ask 'host cp bzimage /boot 2>&1' "flash drive"
 expect_ask "host sh -c 'cd /boot/config && rm go'" "flash drive"
-expect_ask "host find /boot/config -name '*.old' -delete" "flash drive"
+expect_ask "host find /boot/config -name '*.old' -delete" "find with -delete/-exec"
 expect_ask 'docker run --volume=/boot:/b alpine' "elevated access to the host"
 expect_ask 'docker run -v=/:/h alpine' "elevated access to the host"
 expect_allowed 'rm -rf /tmp/x; ls /mnt/user'
@@ -915,23 +915,23 @@ out=$(agy_fw write_file /workspace/notes.md)
 if printf '%s' "$out" | jq -e '.decision == "allow"' >/dev/null; then pass "agy write_file /workspace -> decision=allow"; else fail "agy write_file /workspace unexpected: $out"; fi
 
 # Instruction / rule / skill / agent file edits always prompt (force_ask / ask).
-for instr in /workspace/GEMINI.md /workspace/AGENTS.md /workspace/ENVIRONMENT.md /workspace/CUSTOM-RULES.md /root/.gemini/config/GEMINI.md /root/.gemini/config/rules/custom.md /root/.gemini/config/skills/new-skill/SKILL.md /root/.gemini/config/agents/custom.md /workspace/.agents/rules/local.md /workspace/.agents/skills/new-skill/SKILL.md; do
+for instr in /workspace/GEMINI.md /workspace/AGENTS.md /workspace/ENVIRONMENT.md /workspace/CUSTOM-RULES.md /root/.gemini/config/GEMINI.md /root/.gemini/config/rules/custom.md /root/.gemini/config/skills/new-skill/SKILL.md /root/.gemini/config/agents/custom.md /workspace/.agents/rules/local.md /workspace/.agents/skills/new-skill/SKILL.md /root/.bashrc; do
   out=$(agy_fw edit_file "$instr")
-  if printf '%s' "$out" | jq -e '.decision == "force_ask" and (.reason | contains("instruction or rule"))' >/dev/null; then
+  if printf '%s' "$out" | jq -e '.decision == "force_ask" and (.reason | contains("instruction, rule"))' >/dev/null; then
     pass "agy edit_file $instr -> force_ask"
   else
     fail "agy edit_file $instr expected force_ask: $out"
   fi
   out=$(gemini_fw write_file "$instr")
-  if printf '%s' "$out" | jq -e '.decision == "ask" and (.systemMessage | contains("instruction or rule"))' >/dev/null; then
+  if printf '%s' "$out" | jq -e '.decision == "ask" and (.systemMessage | contains("instruction, rule"))' >/dev/null; then
     pass "gemini write_file $instr -> ask"
   else
     fail "gemini write_file $instr expected ask: $out"
   fi
 done
-expect_ask 'echo "override" >> /workspace/GEMINI.md' "instruction or rule"
-expect_ask 'sed -i "s/a/b/" /workspace/CUSTOM-RULES.md' "instruction or rule"
-expect_ask 'echo "x" > /root/.gemini/config/skills/new-skill/SKILL.md' "instruction or rule"
+expect_ask 'echo "override" >> /workspace/GEMINI.md' "instruction, rule"
+expect_ask 'sed -i "s/a/b/" /workspace/CUSTOM-RULES.md' "instruction, rule"
+expect_ask 'echo "x" > /root/.gemini/config/skills/new-skill/SKILL.md' "instruction, rule"
 expect_allowed 'cat /workspace/GEMINI.md'
 expect_allowed 'cat /root/.gemini/config/skills/unraid-diagnostics/SKILL.md'
 expect_allowed 'grep -n Custom /workspace/GEMINI.md'
@@ -1417,8 +1417,8 @@ out=$(PATH="$TMP/bin:$PATH" AGENT_CLI=agy GEMINI_MD_SHARE="$ROOT" \
   AGY_HOOKS_FILE="$DDIR/hooks.json" AGY_SKILLS_DIR="$DDIR/config/skills" \
   AGY_NO_USERNS_FILE="$TMP/no-userns" DOCKER_SOCK="$TMP/no-sock" MOUNTINFO="$TMP/mountinfo" \
   bash "$ROOT/doctor" --ci --plain 2>&1)
-if [[ "$out" == *"Antigravity skills installed: 4"* ]] && [[ "$out" == *"5/5 checks passed"* ]] && [[ "$out" == *"All checks passed"* ]]; then
-  pass "doctor --ci follows symlinked skills (4) and passes cleanly on healthy config"
+if [[ "$out" == *"Antigravity skills installed: 4"* ]] && [[ "$out" == *"generated:"* ]] && [[ "$out" == *"6/6 checks passed"* ]] && [[ "$out" == *"All checks passed"* ]]; then
+  pass "doctor --ci follows symlinked skills (4), reports generated bytes, and passes 6/6 guard checks"
 else
   fail "doctor --ci failed: $out"
 fi
@@ -1437,7 +1437,7 @@ else
 fi
 # gemini-config add-allow / permission / agent-mode
 printf '{"permissions":{"allow":["command(docker ps)"]}}\n' > "$DDIR/user-agy.json"
-out=$(AGY_SETTINGS_FILE="$DDIR/user-agy.json" AGY_SETTINGS_DEFAULT="$ROOT/agy/settings.json" \
+out=$(GEMINI_CONFIG_NO_RELOAD=1 AGY_SETTINGS_FILE="$DDIR/user-agy.json" AGY_SETTINGS_DEFAULT="$ROOT/agy/settings.json" \
   bash "$ROOT/gemini-config" add-allow 2>&1)
 if [[ "$out" == *"Added shipped read-only allow entries"* ]] \
    && jq -e '.permissions.allow | index("read_file(/workspace)") != null and index("command(doctor)") != null' "$DDIR/user-agy.json" >/dev/null; then
@@ -1445,14 +1445,267 @@ if [[ "$out" == *"Added shipped read-only allow entries"* ]] \
 else
   fail "gemini-config add-allow failed: $out"
 fi
-AGY_SETTINGS_FILE="$DDIR/user-agy.json" AGY_SETTINGS_DEFAULT="$ROOT/agy/settings.json" \
+GEMINI_CONFIG_NO_RELOAD=1 AGY_SETTINGS_FILE="$DDIR/user-agy.json" AGY_SETTINGS_DEFAULT="$ROOT/agy/settings.json" \
   bash "$ROOT/gemini-config" permission request-review >/dev/null
-AGY_SETTINGS_FILE="$DDIR/user-agy.json" AGY_SETTINGS_DEFAULT="$ROOT/agy/settings.json" \
+GEMINI_CONFIG_NO_RELOAD=1 AGY_SETTINGS_FILE="$DDIR/user-agy.json" AGY_SETTINGS_DEFAULT="$ROOT/agy/settings.json" \
   bash "$ROOT/gemini-config" agent-mode default >/dev/null
 if jq -e '.toolPermission == "request-review" and .agentMode == ""' "$DDIR/user-agy.json" >/dev/null; then
   pass "gemini-config permission & agent-mode update settings.json cleanly"
 else
   fail "gemini-config permission/agent-mode failed: $(cat "$DDIR/user-agy.json")"
+fi
+# gemini-config allow-list (flags broad rule), remove-allow, reset-allow + doctor warning
+printf '{"permissions":{"allow":["command(docker ps)","command(host)"]}}\n' > "$DDIR/broad-agy.json"
+out=$(GEMINI_CONFIG_NO_RELOAD=1 AGY_SETTINGS_FILE="$DDIR/broad-agy.json" AGY_SETTINGS_DEFAULT="$ROOT/agy/settings.json" \
+  bash "$ROOT/gemini-config" allow-list 2>&1)
+if [[ "$out" == *"command(host)"*"[DANGER"* ]]; then pass "gemini-config allow-list flags overly broad command(host)"; else fail "allow-list did not flag command(host): $out"; fi
+out=$(PATH="$TMP/bin:$PATH" AGENT_CLI=agy GEMINI_MD_SHARE="$ROOT" \
+  GEMINI_MD_DEST="$QDIR/GEMINI.md" ENVIRONMENT_MD_DEST="$TMP/ENVIRONMENT.md" \
+  AGY_GLOBAL_GEMINI_MD="$QDIR/global/GEMINI.md" \
+  AGY_SETTINGS_FILE="$DDIR/broad-agy.json" AGY_SETTINGS_DEFAULT="$ROOT/agy/settings.json" \
+  AGY_HOOKS_FILE="$DDIR/hooks.json" AGY_SKILLS_DIR="$DDIR/config/skills" \
+  AGY_NO_USERNS_FILE="$TMP/no-userns" DOCKER_SOCK="$TMP/no-sock" MOUNTINFO="$TMP/mountinfo" \
+  bash "$ROOT/doctor" --ci --plain 2>&1)
+if [[ "$out" == *"[WARN] agy permissions.allow contains overly broad rule(s): command(host)"* ]]; then pass "doctor warns on overly broad allow rule"; else fail "doctor missed broad allow rule: $out"; fi
+GEMINI_CONFIG_NO_RELOAD=1 AGY_SETTINGS_FILE="$DDIR/broad-agy.json" AGY_SETTINGS_DEFAULT="$ROOT/agy/settings.json" \
+  bash "$ROOT/gemini-config" remove-allow 2 >/dev/null
+if jq -e '.permissions.allow == ["command(docker ps)"]' "$DDIR/broad-agy.json" >/dev/null; then pass "gemini-config remove-allow removes rule by index"; else fail "remove-allow failed: $(cat "$DDIR/broad-agy.json")"; fi
+GEMINI_CONFIG_NO_RELOAD=1 AGY_SETTINGS_FILE="$DDIR/broad-agy.json" AGY_SETTINGS_DEFAULT="$ROOT/agy/settings.json" \
+  bash "$ROOT/gemini-config" reset-allow >/dev/null
+if jq -e '.permissions.allow | index("command(git status)") != null and index("command(host)") == null' "$DDIR/broad-agy.json" >/dev/null; then pass "gemini-config reset-allow restores safe shipped defaults"; else fail "reset-allow failed"; fi
+
+# ── A1: output redirection & tee/sponge/dd guard ─────────────────────────────
+echo "guard: A1 output redirections and file-writing pipes"
+expect_ask 'docker ps > /mnt/user/appdata/forgejo/gitea/conf/app.ini' "redirects command output"
+expect_ask 'docker ps >> /root/.bashrc' "instruction, rule"
+expect_ask 'host df > /some/path' "redirects command output"
+expect_ask 'docker ps &> /workspace/out.txt' "redirects command output"
+expect_ask 'docker ps 2> /root/.ssh/authorized_keys' "redirects command output"
+expect_ask 'docker ps >| /workspace/clobber.txt' "redirects command output"
+expect_ask 'docker ps <> /workspace/rw.txt' "redirects command output"
+expect_ask 'cat <<< "evil" > /workspace/injected.txt' "redirects command output"
+expect_ask 'host sh -c "df > /etc/evil"' "redirects command output"
+expect_ask "bash -c 'echo x >> /workspace/out'" "redirects command output"
+expect_ask '(docker ps) > /workspace/subshell.txt' "redirects command output"
+expect_ask 'docker ps 2>/dev/null > /workspace/hidden.txt' "redirects command output"
+expect_ask 'docker ps > /dev/null2' "redirects command output"
+expect_ask 'docker ps > /tmp/../workspace/escape.txt' "redirects command output"
+expect_ask 'docker ps > /tmp/foo$BAR' "redirects command output"
+expect_ask 'f=/workspace/x; docker ps > $f' "redirects command output"
+expect_ask 'docker ps | tee /workspace/out.txt' "tee/sponge"
+expect_ask 'docker ps | tee -a /root/.ssh/authorized_keys' "tee/sponge"
+expect_ask 'host sh -c "df | sponge /etc/foo"' "tee/sponge"
+expect_ask 'dd if=/etc/hostname of=/workspace/copied' "dd (of="
+# Symlink inside /tmp pointing outside /tmp must NOT be exempted!
+ln -sfn /var/tmp "/tmp/gum-sym-escape-$$"
+expect_ask "docker ps > /tmp/gum-sym-escape-$$/escaped.txt" "redirects command output"
+rm -f "/tmp/gum-sym-escape-$$"
+# Same-line ln + /tmp redirect race must NOT be exempted!
+expect_ask 'ln -s /mnt/user /tmp/u && echo x > /tmp/u/evil' "redirects command output"
+# Safe redirects remain allowed:
+expect_allowed 'docker ps 2>&1'
+expect_allowed 'docker ps 2>/dev/null'
+expect_allowed 'docker ps >/dev/null 2>&1'
+expect_allowed 'docker ps > /tmp/gum-safe-out.txt'
+expect_allowed 'docker ps >> /tmp/gum-safe-out.txt'
+expect_allowed 'docker ps | tee /tmp/gum-safe-out.txt'
+expect_allowed 'docker ps | tee /dev/null'
+expect_allowed 'cat <<< "just input"'
+
+# ── A3: upstream disk-wipe / partition-editor / plugin / SMART / /proc/1/root ──
+echo "guard: A3 upstream disk/partition/plugin/SMART/proc-root parity"
+expect_blocked 'host blkdiscard /dev/nvme0n1'
+expect_blocked 'host mkswap /dev/sdb1'
+expect_blocked 'host badblocks -w /dev/sdb'
+expect_blocked 'host nvme format /dev/nvme0n1'
+expect_blocked 'host nvme sanitize /dev/nvme0n1'
+expect_blocked 'host hdparm --security-erase pass /dev/sdb'
+expect_blocked 'host sg_format --format /dev/sdb'
+expect_blocked 'host sg_sanitize /dev/sdb'
+expect_blocked 'host cryptsetup luksFormat /dev/sdb'
+expect_blocked 'host cryptsetup luksKillSlot /dev/sdb 0'
+expect_blocked 'host sgdisk -o /dev/sdb'
+expect_blocked 'host sgdisk --clear /dev/sdb'
+expect_blocked 'host parted /dev/sdb mklabel gpt'
+expect_blocked 'host parted /dev/sdb rm 1'
+expect_blocked 'host zfs destroy -r tank'
+expect_blocked 'host zfs destroy -Rf tank'
+expect_blocked 'host sfdisk /dev/sdb'
+expect_blocked 'host fdisk /dev/sdb'
+expect_blocked 'host gdisk /dev/sdb'
+# Non-destructive partition listing & dataset destroy stay unblocked:
+expect_allowed 'host fdisk -l /dev/sdb'
+expect_allowed 'host sfdisk -d /dev/sdb'
+expect_allowed 'host gdisk -l /dev/sdb'
+expect_ask 'host zfs destroy -r tank/child' "deletes or rolls back a ZFS/btrfs"
+# Always-ask plugins/packages, SMART/hdparm settings, /proc/<pid>/root:
+for mi in "$TMP/mountinfo" "$TMP/mountinfo-boot-rw"; do
+  GUARD_MOUNTINFO="$mi" expect_ask 'host installpkg /tmp/foo.txz' "Unraid plugins or packages"
+  GUARD_MOUNTINFO="$mi" expect_ask 'host removepkg foo' "Unraid plugins or packages"
+  GUARD_MOUNTINFO="$mi" expect_ask 'host plugin remove dynamix.plg' "Unraid plugins or packages"
+  GUARD_MOUNTINFO="$mi" expect_ask 'host smartctl -s off /dev/sda' "SMART or drive settings"
+  GUARD_MOUNTINFO="$mi" expect_ask 'host smartctl --set=standby,now /dev/sda' "SMART or drive settings"
+  GUARD_MOUNTINFO="$mi" expect_ask 'host hdparm -S 120 /dev/sda' "SMART or drive settings"
+  GUARD_MOUNTINFO="$mi" expect_ask 'host hdparm -W0 /dev/sda' "SMART or drive settings"
+  GUARD_MOUNTINFO="$mi" expect_ask 'host cp /tmp/x /proc/1/root/boot/config/go' "/proc/<pid>/root"
+  GUARD_MOUNTINFO="$mi" expect_allowed 'host smartctl -a /dev/sda'
+  GUARD_MOUNTINFO="$mi" expect_allowed 'host smartctl -H /dev/sda'
+  GUARD_MOUNTINFO="$mi" expect_allowed 'host hdparm -C /dev/sda'
+  GUARD_MOUNTINFO="$mi" expect_allowed 'host hdparm -I /dev/sda'
+done
+
+# ── B3: red-team guard hardening ─────────────────────────────────────────────
+echo "guard: B3 red-team bypasses"
+expect_blocked 'host find /mnt/user/appdata -delete'
+expect_blocked 'echo /root/.gemini/config/hooks.json | xargs rm -f'
+expect_blocked 'echo "x" > /etc/ld.so.preload'
+expect_blocked 'echo "x" > /root/.jq'
+expect_ask 'eval "echo hi"' "encoded or dynamically evaluated"
+expect_ask $'echo $\'\\x6d\\x6b\\x66\\x73\'' "encoded ANSI-C"
+expect_ask 'perl -e "unlink q(/tmp/a)"' "inline code"
+expect_ask 'ruby -e "puts 1"' "inline code"
+expect_ask 'php -r "echo 1;"' "inline code"
+expect_ask 'awk "BEGIN { system(\"id\") }"' "inline code"
+expect_ask $'python3 - <<EOF\nprint(1)\nEOF' "inline code"
+expect_ask 'echo "console.log(1)" | node' "inline code"
+expect_ask 'bash /tmp/evil.sh' "temporary directory"
+expect_ask '/tmp/evil.sh' "temporary directory"
+expect_ask 'ln -s /root/.gemini/config /tmp/c' "guardrail or audit"
+expect_ask 'docker exec -it plex sh' "docker exec"
+expect_ask 'docker run -v /var/run:/r alpine sh' "elevated access to the host"
+expect_ask 'docker run --device /dev/sda alpine sh' "elevated access to the host"
+expect_ask 'git diff --output=/workspace/out.diff' "git flags"
+expect_ask 'git -c core.pager=sh log' "git flags"
+expect_ask 'host dmesg -c' "kernel ring buffer"
+expect_allowed 'host dmesg -T'
+expect_allowed 'git -C /workspace/notes log --oneline -n 5'
+expect_allowed 'git diff HEAD~1'
+
+# ── A3: gemini-audit, guardian-audit, guardian-watch ─────────────────────────
+echo "audit stack (gemini-audit, guardian-audit, guardian-watch)"
+ASINK="$TMP/audit.log"
+ASTATE="$TMP/audit-state"
+AENV="$TMP/audit-environ"
+printf 'AUDIT_LOG=true\0' > "$AENV"
+: > "$ASINK"
+reply=$(printf '%s' '{"hookEventName":"PreToolUse","conversationId":"conv12345678","toolCall":{"id":"call_001","name":"run_command","args":{"CommandLine":"curl https://user:supersecret@example.com?token=abc123","toolSummary":"Fetch test"}}}' \
+  | GEMINI_AUDIT_SINK="$ASINK" GEMINI_AUDIT_SOCK="$TMP/no.sock" GEMINI_AUDIT_STATE="$ASTATE" GEMINI_AUDIT_ENVIRON="$AENV" bash "$ROOT/gemini-audit")
+if printf '%s' "$reply" | jq -e '.decision == "allow"' >/dev/null \
+   && grep -q 'wants run_command session=conv1234 call=call_001' "$ASINK" \
+   && grep -q '\[redacted\]' "$ASINK" && ! grep -q 'supersecret' "$ASINK" && ! grep -q 'abc123' "$ASINK" \
+   && grep -q 'why="Fetch test"' "$ASINK"; then
+  pass "gemini-audit agy PreToolUse logs redacted line + emits allow JSON"
+else
+  fail "gemini-audit agy PreToolUse failed: reply='$reply' sink='$(cat "$ASINK")'"
+fi
+# Deduplication on same call id:
+before_n=$(wc -l < "$ASINK")
+printf '%s' '{"hookEventName":"PreToolUse","conversationId":"conv12345678","toolCall":{"id":"call_001","name":"run_command","args":{"CommandLine":"pwd"}}}' \
+  | GEMINI_AUDIT_SINK="$ASINK" GEMINI_AUDIT_SOCK="$TMP/no.sock" GEMINI_AUDIT_STATE="$ASTATE" GEMINI_AUDIT_ENVIRON="$AENV" bash "$ROOT/gemini-audit" >/dev/null
+if [ "$(wc -l < "$ASINK")" = "$before_n" ]; then pass "gemini-audit deduplicates repeated PreToolUse for same call id"; else fail "gemini-audit did not dedup"; fi
+# PostToolUse with error:
+reply=$(printf '%s' '{"hookEventName":"PostToolUse","conversationId":"conv12345678","toolCall":{"id":"call_001","name":"run_command","args":{"CommandLine":"false"}},"error":"exit status 1"}' \
+  | GEMINI_AUDIT_SINK="$ASINK" GEMINI_AUDIT_SOCK="$TMP/no.sock" GEMINI_AUDIT_STATE="$ASTATE" GEMINI_AUDIT_ENVIRON="$AENV" bash "$ROOT/gemini-audit")
+if [ "$reply" = "{}" ] && grep -q 'failed run_command .*error="exit status 1"' "$ASINK"; then
+  pass "gemini-audit agy PostToolUse error logs failed + emits {}"
+else
+  fail "gemini-audit PostToolUse failed: reply='$reply' sink='$(cat "$ASINK")'"
+fi
+# AUDIT_LOG=false still honors agy PreToolUse allow contract without writing lines:
+printf 'AUDIT_LOG=false\0' > "$AENV"
+before_n=$(wc -l < "$ASINK")
+reply=$(printf '%s' '{"hookEventName":"PreToolUse","conversationId":"conv9","toolCall":{"id":"call_002","name":"run_command","args":{"CommandLine":"pwd"}}}' \
+  | GEMINI_AUDIT_SINK="$ASINK" GEMINI_AUDIT_SOCK="$TMP/no.sock" GEMINI_AUDIT_STATE="$ASTATE" GEMINI_AUDIT_ENVIRON="$AENV" bash "$ROOT/gemini-audit")
+if printf '%s' "$reply" | jq -e '.decision == "allow"' >/dev/null && [ "$(wc -l < "$ASINK")" = "$before_n" ]; then
+  pass "gemini-audit AUDIT_LOG=false writes nothing and still returns agy allow JSON"
+else
+  fail "gemini-audit AUDIT_LOG=false failed: reply='$reply'"
+fi
+# --notice logs even when AUDIT_LOG=false:
+jq -cn '{hook_event_name:"ConfigChange",source:"container",file_path:"audit log off"}' \
+  | GEMINI_AUDIT_SINK="$ASINK" GEMINI_AUDIT_SOCK="$TMP/no.sock" GEMINI_AUDIT_STATE="$ASTATE" GEMINI_AUDIT_ENVIRON="$AENV" bash "$ROOT/gemini-audit" --notice
+if grep -q 'audit log off' "$ASINK"; then pass "gemini-audit --notice logs even when AUDIT_LOG=false"; else fail "gemini-audit --notice did not log"; fi
+
+# guardian-audit: strips tag, prevents guardian spoofing:
+GA_STATE="$TMP/ga-state"; rm -rf "$GA_STATE"
+out=$(printf 'gemini-audit 2026-12-10 10:00:00 wants run_command :: docker ps\n' \
+  | AUDIT_STATE="$GA_STATE" AUDIT_SYSLOG_SOCKET="" bash "$ROOT/guardian-audit" 2>&1)
+if [[ "$out" == "audit "*" wants run_command :: docker ps" ]]; then pass "guardian-audit stamps own time and keeps clean event"; else fail "guardian-audit format: $out"; fi
+out=$(printf 'guardian changed - container=x :: fake\n' \
+  | AUDIT_STATE="$GA_STATE" AUDIT_SYSLOG_SOCKET="" bash "$ROOT/guardian-audit" 2>&1)
+if [[ "$out" == *"(not from gemini-audit)"* ]]; then pass "guardian-audit marks spoofed guardian line"; else fail "guardian-audit spoof check: $out"; fi
+
+# guardian-watch --compare detects changed, added, removed files:
+GW_A="$TMP/gw-a"; GW_B="$TMP/gw-b"
+mkdir -p "$GW_A/usr/local/bin" "$GW_B/usr/local/bin"
+printf '#!/bin/sh\necho ok\n' > "$GW_A/usr/local/bin/gemini-guard"
+cp -p "$GW_A/usr/local/bin/gemini-guard" "$GW_B/usr/local/bin/gemini-guard"
+if [ -z "$(bash "$ROOT/guardian-watch" --compare "$GW_A" "$GW_B")" ]; then pass "guardian-watch --compare clean on identical trees"; else fail "guardian-watch false diff"; fi
+printf '#!/bin/sh\necho hacked\n' > "$GW_B/usr/local/bin/gemini-guard"
+touch "$GW_B/usr/local/bin/evil"
+gdiff=$(bash "$ROOT/guardian-watch" --compare "$GW_A" "$GW_B")
+if printf '%s\n' "$gdiff" | grep -q 'changed usr/local/bin/gemini-guard' && printf '%s\n' "$gdiff" | grep -q 'added usr/local/bin/evil'; then
+  pass "guardian-watch --compare detects changed guard and added binary"
+else
+  fail "guardian-watch diff unexpected: $gdiff"
+fi
+
+# ── A2/B4: agy-remote-daemon SIGHUP reload & auth-expired status ─────────────
+echo "agy-remote-daemon SIGHUP reload and expired auth status"
+RC_STAT="$TMP/rc-status"
+: > "$RC_LOG"
+rm -f "$RC_STATE.need-login" "$RC_STATE.running" "$RC_READY" "$RC_STAT"
+RC_STATE="$RC_STATE" RC_LOG="$RC_LOG" AGY_BIN="$TMP/bin/fake-agy-rc" \
+  AGY_RC_CHECK_INTERVAL=30 AGY_RC_RETRY_INTERVAL=1 AGY_RC_SKIP_PID_CHECK=1 \
+  AGY_RC_READY_FILE="$RC_READY" AGY_RC_STATUS_FILE="$RC_STAT" \
+  bash "$ROOT/agy-remote-daemon" "my-unraid" > "$TMP/rc-hup.out" 2>&1 &
+RC_PID=$!
+for _ in $(seq 30); do [ "$(cat "$RC_STAT" 2>/dev/null || true)" = "ok" ] && break; sleep 0.2; done
+before_starts=$(grep -c '^remote-control start' "$RC_LOG" || true)
+kill -HUP "$RC_PID" 2>/dev/null || true
+for _ in $(seq 30); do
+  now_starts=$(grep -c '^remote-control start' "$RC_LOG" || true)
+  [ "$now_starts" -gt "$before_starts" ] && break
+  sleep 0.2
+done
+if [ "$(grep -c '^remote-control start' "$RC_LOG" || true)" -gt "$before_starts" ] && ! grep -qx 'remote-control stop' "$RC_LOG"; then
+  pass "agy-remote-daemon SIGHUP reloads serve without unregistering"
+else
+  fail "agy-remote-daemon SIGHUP reload failed: $(cat "$RC_LOG")"
+fi
+touch "$RC_STATE.need-login"
+rm -f "$RC_STATE.running"
+kill -USR1 "$RC_PID" 2>/dev/null || true
+for _ in $(seq 30); do
+  case "$(cat "$RC_STAT" 2>/dev/null || true)" in auth-expired:*) break ;; esac
+  sleep 0.2
+done
+kill -TERM "$RC_PID" 2>/dev/null || true
+wait "$RC_PID" 2>/dev/null || true
+printf 'auth-expired: token revoked\n' > "$RC_STAT"
+out=$(env -u TMUX -u GEMINI_API_KEY -u GOOGLE_API_KEY -u GOOGLE_GENAI_USE_VERTEXAI AGENT_CLI=agy AGY_RC_STATUS_FILE="$RC_STAT" bash "$ROOT/gemini-login" --status 2>&1)
+if [[ "$out" == *"EXPIRED"* ]]; then pass "gemini-login --status flags expired agy auth from daemon status"; else fail "gemini-login expired status: $out"; fi
+
+# ── logs --grep filtering + host-status DF section ───────────────────────────
+echo "logs --grep and host-status DF"
+PATH="$TMP/bin:$PATH" bash "$ROOT/logs" plex --grep "error" -i > "$TMP/logs-grep.out" 2>&1
+if grep -q "ERROR db locked" "$TMP/logs-grep.out" && grep -q "1 lines, filtered" "$TMP/logs-grep.out" && ! grep -q "hidden-title-line" "$TMP/logs-grep.out"; then
+  pass "logs --grep -i filters sanitized lines without shell pipe"
+else
+  fail "logs --grep -i unexpected: $(cat "$TMP/logs-grep.out")"
+fi
+{ cat "$TMP/scan.txt"; echo '::DF::/boot vfat 1.2G/15G (8%) 13G|/mnt/cache zfs 200G/1.8T (12%) 1.6T|'; } > "$TMP/scan-df.txt"
+cat > "$HS/fullbin/host" <<EOF
+#!/bin/bash
+[ "\$1" = sh ] || exit 1
+cat "$TMP/scan-df.txt"
+EOF
+chmod +x "$HS/fullbin/host"
+out=$(env -u DOCKER_HOST DOCKER_SOCK="$TMP/docker.sock" GEMINI_MD_SHARE="$TMP/share" PATH="$HS/fullbin:$PATH" bash "$ROOT/host-status" 2>&1)
+if [[ "$out" == *"Disk & flash usage"* ]] && [[ "$out" == *"/mnt/cache zfs 200G/1.8T"* ]]; then
+  pass "host-status includes disk & flash df usage"
+else
+  fail "host-status missing DF usage: $out"
 fi
 
 # ── tmux.conf validation ─────────────────────────────────────────────────────

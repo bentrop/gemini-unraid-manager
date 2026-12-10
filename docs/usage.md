@@ -4,7 +4,9 @@ Sessions, Remote Control, sign-in, helper commands, configuration, and local bui
 
 ## Connecting to the Session
 
-All access methods steer the same persistent `tmux` session inside the container:
+With `AGENT_CLI=agy` in the default `REMOTE_CONTROL_MODE=daemon`, **Remote Control browser conversations** are served by the persistent headless daemon (`agy remote-control serve`), while **Console / SSH** attaches to the persistent `tmux` session. Both share `/workspace`, `GEMINI.md`, `ENVIRONMENT.md`, skills, `settings.json`, `gemini-guard`, and `gemini-audit`. *(Only `REMOTE_CONTROL_MODE=interactive` mirrors the live `tmux` pane directly into the browser.)*
+
+> **Concurrent browser conversations:** Daemon mode allows opening multiple browser conversations at once. Keep **at most one** conversation making changes to your server at a time (use extra tabs read-only) so two sessions do not edit the same stack, config, or notes repo concurrently.
 
 1. **Browser or phone (Remote Control, default with `AGENT_CLI=agy`):**
    - Enabled automatically on boot (`REMOTE_CONTROL=true`) using Antigravity's named headless daemon (`agy remote-control start --name`), supervised by `agy-remote-daemon`.
@@ -44,7 +46,7 @@ chmod +x /usr/local/bin/gemini-unraid
 
 ## Sign-In & Re-Authentication
 
-- **First-time Google Sign-In (`AGENT_CLI=agy`):** Open **Console**. Before `tmux` attaches, the plain terminal prints a clean, unwrapped, clickable single-line OAuth URL (also printed in **Docker → Logs**). Open it in any browser, sign in, copy the authorization code, press **Enter** in Console to attach to `agy`, paste the code, and press **Enter**.
+- **First-time Google Sign-In (`AGENT_CLI=agy`):** Open **Console**. Before `tmux` attaches, the plain terminal shows a guided 3-step sign-in card with a clean, unwrapped, clickable single-line OAuth URL (plus a QR code on larger terminals; also printed in **Docker → Logs** and `gemini-login --url`). Open it in any browser, sign in, copy the authorization code, and **paste the code right at the Console prompt** and press **Enter** — it forwards the code to `agy`, wakes the Remote Control daemon immediately, and attaches you to `tmux`.
 - **API key / Vertex AI:** Set `GEMINI_API_KEY` (or Vertex AI env vars) to skip interactive OAuth.
 - **Re-authenticating later:**
   - Inside `agy`: run `/logout` or `/login`.
@@ -57,10 +59,10 @@ Press `Ctrl-b` then `d` to land in a container shell while the agent keeps runni
 | Command | What it does |
 |---|---|
 | `tmux attach -t main` | Re-attach to the running agent session |
-| `doctor` | Run a 2-second health, settings, Remote Control, and `gemini-guard` dry-run self-check |
-| `gemini-config` | Interactive settings helper (add shipped allow rules, change `toolPermission`/`agentMode`, refresh `GEMINI.md`, show Remote Control QR) |
-| `host-status` | Read-only overview of the Unraid host (SMART, ZFS, btrfs, array, VMs, plugins, network). Works behind the guardian and in full mode. Wakes spun-down disks |
-| `logs <container> [--tail 500 --since 1h]` | Read sanitized container logs (works behind the guardian without `docker inspect`) |
+| `doctor` | Run a 2-second health, auth, Docker liveness, disk space, `GEMINI.md` size, broad-allowlist, audit log, and `gemini-guard` dry-run self-check |
+| `gemini-config` | Interactive settings helper (`allow-list`, `add-allow`, `remove-allow`, `reset-allow`, `permission`, `agent-mode`, `reload-remote`, `refresh`, `remote-qr`) — automatically live-reloads the Remote Control daemon after settings edits |
+| `host-status` | Read-only overview of the Unraid host (SMART, disk/flash `df` usage, ZFS, btrfs, array, VMs, plugins, network). Works behind the guardian and in full mode. Wakes spun-down disks |
+| `logs <container> [--tail 500 --since 1h --grep <regex> -i]` | Read sanitized container logs with optional built-in regex filtering (zero prompts, works behind the guardian without `docker inspect`) |
 | `docker-mode` | Print active Docker access mode (`proxy`, `full`, or `none`) |
 | `boot-mode` | Print `/host/boot` mount mode (`ro`, `rw`, or `none`) |
 | `host <command>` | Run a command on the Unraid host (full mode only; exits `69` behind the guardian) |
@@ -109,7 +111,8 @@ To keep plenty of room below Antigravity's **24,000-byte** per-file rule cap, th
 | `REMOTE_CONTROL` | `true` | Auto-start Antigravity Remote Control (`https://antigravity.google.com`). Applies to `AGENT_CLI=agy` |
 | `REMOTE_CONTROL_NAME` | container hostname | Persistent instance name shown in `https://antigravity.google.com` (daemon mode). `off` disables Remote Control |
 | `REMOTE_CONTROL_MODE` | `daemon` | `daemon` (persistent named instance via `agy remote-control start --name`) or `interactive` / `attach` (live `tmux` mirror via `agy --remote-control`, appends random words per restart) |
-| `AGY_ADD_SHIPPED_ALLOW` | `false` | Optional one-shot opt-in: set to `true` to union any newly shipped read-only `permissions.allow` rules into your existing `~/.gemini/antigravity-cli/settings.json` |
+| `AUDIT_LOG` | `true` | Record one secret-redacted line per tool call in Docker logs (and, behind the guardian, the guardian log and Unraid syslog). Set to `false` to disable |
+| `AGY_ADD_SHIPPED_ALLOW` | `false` | Optional one-shot opt-in: set to `true` to union any newly shipped read-only `permissions.allow` rules into your existing `~/.gemini/antigravity-cli/settings.json` (or run `gemini-config add-allow` anytime) |
 | `GEMINI_GUARD_PROTECTED_FILES` | *(empty)* | Optional colon-separated list of extra file paths/globs (e.g. `/workspace/my-rules.md`) that trigger a `gemini-guard` confirmation prompt on edit |
 | `TZ` | `UTC` | Timezone (e.g. `Europe/Berlin`, `America/New_York`) |
 | `GEMINI_LANG` | *(empty)* | Language for answers and permission explanations (e.g. `de`, `fr`, `es`). Empty = English |
@@ -148,6 +151,10 @@ bash tests/run.sh
 # Full guardian acceptance test against a real Docker daemon:
 bash tests/proxy-acceptance.sh gemini-unraid-manager:local
 
+# Optional prompt-budget regression eval (inside a signed-in container, checks
+# that everyday read-only admin tasks run with zero denied_actions):
+bash tests/prompt-budget.sh
+
 # Lint all shell scripts:
-shellcheck -x -s bash entrypoint.sh generate-gemini-md.sh host boot-mode docker-mode logs gemini-guard gemini-session gemini-settings-merge gemini-login xdg-open agy-remote-daemon host-status guardian guardian-scan healthcheck docker-env docker-wrapper bashrc host-scan.sh tests/run.sh tests/proxy-acceptance.sh
+shellcheck -x -s bash entrypoint.sh generate-gemini-md.sh host boot-mode docker-mode logs gemini-guard gemini-audit gemini-session gemini-settings-merge gemini-login gemini-config doctor xdg-open agy-remote-daemon host-status guardian guardian-scan guardian-audit guardian-watch healthcheck docker-env docker-wrapper bashrc host-scan.sh tests/run.sh tests/proxy-acceptance.sh tests/prompt-budget.sh
 ```

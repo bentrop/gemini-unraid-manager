@@ -1,8 +1,9 @@
 #!/bin/bash
 # doctor — fast, zero-side-effect health & readiness check for gemini-unraid-manager.
 #
-#   doctor            full check (auth, Remote Control, Docker, boot, GEMINI.md,
-#                     agy settings, gemini-guard dry-run self-test, healthcheck)
+#   doctor            full check (auth, Remote Control, Docker liveness, boot,
+#                     disk space, GEMINI.md size, agy settings & broad-rule scan,
+#                     hooks & audit log, gemini-guard dry-run self-test, health)
 #   doctor --ci       offline image check (skips live auth/daemon/tmux checks)
 #   doctor --plain    disable ANSI colors
 set -uo pipefail
@@ -53,6 +54,8 @@ AGY_HOOKS="${AGY_HOOKS_FILE:-/root/.gemini/config/hooks.json}"
 NO_USERNS="${AGY_NO_USERNS_FILE:-/run/agy-no-userns}"
 GUARD_BIN="${GEMINI_GUARD_BIN:-$BIN_DIR/gemini-guard}"
 SKILLS_DIR="${AGY_SKILLS_DIR:-/root/.gemini/config/skills}"
+RC_STATUS_FILE="${AGY_RC_STATUS_FILE:-/run/agy-remote-daemon.status}"
+GUARDIAN_DIR="${GUARDIAN_DIR:-/run/guardian}"
 
 # shellcheck source=docker-env
 [ -r "$BIN_DIR/docker-env" ] && . "$BIN_DIR/docker-env"
@@ -71,9 +74,11 @@ fi
 # 2. Authentication & Remote Control (live mode only)
 if [ "$CI_MODE" = false ]; then
   if [ -x "$BIN_DIR/gemini-login" ]; then
-    lstat=$("$BIN_DIR/gemini-login" --status 2>/dev/null || true)
+    lstat=$("$BIN_DIR/gemini-login" --status 2>/dev/null | head -1 || true)
     case "$lstat" in
-      *"EXPIRED"*|*"not logged in"*|*"complete Google sign-in"*)
+      *"EXPIRED"*|*"revoked"*)
+        fail "${lstat:-Login expired}" ;;
+      *"not logged in"*|*"complete Google sign-in"*)
         warn "${lstat:-Login state unknown}" ;;
       *)
         ok "${lstat:-Login ok}" ;;
@@ -88,10 +93,18 @@ if [ "$CI_MODE" = false ]; then
       if [ "$rc_mode" = "interactive" ] || [ "$rc_mode" = "attach" ]; then
         info "Remote Control: interactive mode (mirrors tmux; random two-word suffix per restart)"
       else
-        if rc_out=$(agy remote-control status 2>&1) && ! printf '%s\n' "$rc_out" | grep -qiE 'not running|stopped|inactive|not installed|not registered'; then
+        rc_state=$(head -1 "$RC_STATUS_FILE" 2>/dev/null || true)
+        if rc_out=$(agy remote-control status 2>&1) && ! printf '%s\n' "$rc_out" | grep -qiE 'not running|stopped|inactive|not installed|not registered|unauthenticated|expired|revoked'; then
           ok "Remote Control daemon: running as '$rc_name' (https://antigravity.google.com)"
         else
-          warn "Remote Control daemon not running yet (name: '$rc_name') — complete Google sign-in in Console or check logs"
+          case "$rc_state" in
+            auth-expired:*)
+              fail "Remote Control daemon stopped — Google sign-in expired/revoked (${rc_state#auth-expired: }). Run /login in Console." ;;
+            error:*)
+              warn "Remote Control daemon error (${rc_state#error: }) — check Docker logs" ;;
+            *)
+              warn "Remote Control daemon not running yet (name: '$rc_name') — complete Google sign-in in Console or check logs" ;;
+          esac
         fi
       fi
     else
@@ -100,11 +113,21 @@ if [ "$CI_MODE" = false ]; then
   fi
 fi
 
-# 3. Docker & Boot mode
+# 3. Docker (with live socket liveness check) & Boot mode
 dmode=$("$BIN_DIR/docker-mode" 2>/dev/null || echo none)
 case "$dmode" in
-  proxy) ok "Docker access: guardian socket proxy (${DOCKER_HOST:-/run/guardian/docker.sock})" ;;
-  full)  info "Docker access: raw Docker socket mounted (full host root access; guardian opt-out)" ;;
+  proxy)
+    if [ "$CI_MODE" = false ] && ! timeout 3 "$BIN_DIR/docker" version --format '{{.Server.Version}}' >/dev/null 2>&1; then
+      fail "Docker access: guardian socket present at ${DOCKER_HOST:-/run/guardian/docker.sock} but unresponsive (is gemini-unraid-manager-guardian running?)"
+    else
+      ok "Docker access: guardian socket proxy (${DOCKER_HOST:-/run/guardian/docker.sock})"
+    fi ;;
+  full)
+    if [ "$CI_MODE" = false ] && ! timeout 3 "$BIN_DIR/docker" version --format '{{.Server.Version}}' >/dev/null 2>&1; then
+      fail "Docker access: raw socket mounted but daemon did not answer"
+    else
+      info "Docker access: raw Docker socket mounted (full host root access; guardian opt-out)"
+    fi ;;
   *)
     if [ "$CI_MODE" = true ]; then
       info "Docker access: none (expected in offline CI check)"
@@ -121,7 +144,36 @@ case "$bmode" in
   *)    info "Unraid boot flash (/host/boot): $bmode" ;;
 esac
 
-# 4. GEMINI.md, global symlink, ENVIRONMENT.md, and skills
+# 4. Disk space (/root, /workspace) & ~/.gemini appdata usage (live mode)
+if [ "$CI_MODE" = false ]; then
+  for check_dir in /root /workspace; do
+    [ -d "$check_dir" ] || continue
+    avail_kb=$(df -Pk "$check_dir" 2>/dev/null | awk 'NR == 2 { print $4 }')
+    case "$avail_kb" in
+      ''|*[!0-9]*) continue ;;
+    esac
+    avail_mb=$(( avail_kb / 1024 ))
+    if [ "$avail_mb" -lt 50 ]; then
+      fail "Disk space on $check_dir: critically low (${avail_mb} MB free — settings/GEMINI.md updates may fail)"
+    elif [ "$avail_mb" -lt 500 ]; then
+      warn "Disk space on $check_dir: low (${avail_mb} MB free)"
+    fi
+  done
+  if [ -d /root/.gemini ]; then
+    gem_mb=$(du -sm /root/.gemini 2>/dev/null | awk '{print $1}')
+    case "${gem_mb:-}" in
+      ''|*[!0-9]*) ;;
+      *)
+        if [ "$gem_mb" -ge 1024 ]; then
+          info "Appdata usage (/root/.gemini): ${gem_mb} MB (consider 'agy conversations clean' if logs/history grew large)"
+        else
+          ok "Appdata usage (/root/.gemini): ${gem_mb} MB"
+        fi ;;
+    esac
+  fi
+fi
+
+# 5. GEMINI.md, global symlink, ENVIRONMENT.md, skills, and /workspace Git repos
 if [ -f "$GEMINI_MD" ]; then
   total_b=$(wc -c < "$GEMINI_MD" 2>/dev/null || echo 0)
   custom_b=$(sed -n '/^## Custom/,$p' "$GEMINI_MD" 2>/dev/null | wc -c || echo 0)
@@ -129,9 +181,9 @@ if [ -f "$GEMINI_MD" ]; then
   max_c=$(( 24000 - gen_b )); [ "$max_c" -lt 0 ] && max_c=0
   headroom=$(( 24000 - total_b ))
   if [ "$total_b" -gt 24000 ]; then
-    warn "GEMINI.md is $total_b / 24000 bytes (OVER 24 KB cap! Custom: $custom_b / $max_c max — move long notes to a separate /workspace file)"
+    warn "GEMINI.md is $total_b / 24000 bytes (OVER 24 KB cap! generated: $gen_b bytes, Custom: $custom_b / $max_c max — move long notes to a separate /workspace file)"
   else
-    ok "GEMINI.md: $total_b / 24000 bytes (Custom: $custom_b bytes, ${headroom} bytes headroom)"
+    ok "GEMINI.md: $total_b / 24000 bytes (generated: $gen_b bytes, Custom: $custom_b bytes, ${headroom} bytes headroom)"
   fi
 else
   if [ "$CI_MODE" = true ]; then
@@ -165,7 +217,22 @@ if [ -d "$SKILLS_DIR" ]; then
   fi
 fi
 
-# 5. Antigravity settings & hooks
+if [ "$CI_MODE" = false ] && [ -d /workspace ] && command -v git >/dev/null 2>&1; then
+  for gd in /workspace/*/.git; do
+    [ -e "$gd" ] || continue
+    repo=$(dirname "$gd")
+    rname=$(basename "$repo")
+    branch=$(git -C "$repo" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "?")
+    dirty=$(git -C "$repo" status --porcelain 2>/dev/null | wc -l | tr -d ' ')
+    if [ "${dirty:-0}" -gt 0 ]; then
+      info "Workspace git repo '$rname': branch $branch ($dirty uncommitted change(s))"
+    else
+      ok "Workspace git repo '$rname': branch $branch (clean)"
+    fi
+  done
+fi
+
+# 6. Antigravity settings, broad-rule check, hooks & audit log
 if [ -f "$AGY_SETTINGS" ]; then
   if jq -e 'type == "object"' "$AGY_SETTINGS" >/dev/null 2>&1; then
     tp=$(jq -r 'if has("toolPermission") then .toolPermission else "request-review (default)" end' "$AGY_SETTINGS")
@@ -188,6 +255,22 @@ if [ -f "$AGY_SETTINGS" ]; then
       ok "agy agentMode: built-in default"
     fi
 
+    # Flag overly broad permissions.allow entries (e.g. accidental "Always allow host").
+    broad=$(jq -r '
+      (.permissions.allow // [])[] | select(
+        . == "command(*)" or . == "command(host)" or . == "command(docker)"
+        or . == "command(sh)" or . == "command(bash)" or . == "command(zsh)"
+        or . == "command(rm)" or . == "command(sudo)" or . == "command(env)"
+        or . == "command(python)" or . == "command(python3)" or . == "command(node)"
+        or . == "command(curl)" or . == "command(wget)" or . == "command(ssh)"
+        or . == "write_file(*)" or . == "write_file(/)" or . == "write_file(/host/boot)"
+        or . == "write_file(/root)" or . == "write_file(/root/.gemini)"
+      )
+    ' "$AGY_SETTINGS" 2>/dev/null | paste -sd ', ' - || true)
+    if [ -n "$broad" ]; then
+      warn "agy permissions.allow contains overly broad rule(s): $broad — undo with 'gemini-config allow-list' and 'gemini-config remove-allow'"
+    fi
+
     if [ -f "$AGY_DEFAULTS" ] && [ -x "$BIN_DIR/gemini-settings-merge" ]; then
       miss=$("$BIN_DIR/gemini-settings-merge" --agy-missing-allow "$AGY_DEFAULTS" "$AGY_SETTINGS" 2>/dev/null | wc -l | tr -d ' ')
       if [ "$miss" -gt 0 ]; then
@@ -208,16 +291,31 @@ if [ -f "$NO_USERNS" ]; then
 fi
 
 if [ -f "$AGY_HOOKS" ]; then
-  if jq -e '[.. | objects | select(.command? == "/usr/local/bin/gemini-guard")] | length > 0' "$AGY_HOOKS" >/dev/null 2>&1; then
-    ok "agy PreToolUse hook: gemini-guard registered in $AGY_HOOKS"
+  if jq -e '(.["gemini-guard"].enabled? != false) and ([.. | objects | select(.command? == "/usr/local/bin/gemini-guard")] | length > 0)' "$AGY_HOOKS" >/dev/null 2>&1; then
+    ok "agy PreToolUse hook: gemini-guard active in $AGY_HOOKS"
   else
-    fail "agy hooks.json does not register /usr/local/bin/gemini-guard ($AGY_HOOKS)"
+    fail "agy hooks.json does not have /usr/local/bin/gemini-guard active ($AGY_HOOKS)"
+  fi
+  if jq -e '(.["gemini-audit"].enabled? != false) and ([.. | objects | select(.command? == "/usr/local/bin/gemini-audit")] | length > 0)' "$AGY_HOOKS" >/dev/null 2>&1; then
+    audit_env=$(tr '\0' '\n' < /proc/1/environ 2>/dev/null | sed -n 's/^AUDIT_LOG=//p' | tail -n 1)
+    case "${audit_env:-${AUDIT_LOG:-true}}" in
+      false|False|FALSE|no|off|0)
+        info "Audit log: switched off (AUDIT_LOG=false)" ;;
+      *)
+        if [ -S "$GUARDIAN_DIR/audit.sock" ]; then
+          ok "Audit log: active (Docker logs + guardian/Unraid syslog via $GUARDIAN_DIR/audit.sock)"
+        else
+          ok "Audit log: active (Docker logs; mount guardian for tamper-evident Unraid syslog)"
+        fi ;;
+    esac
+  else
+    warn "agy hooks.json does not register /usr/local/bin/gemini-audit ($AGY_HOOKS)"
   fi
 elif [ "$CI_MODE" = false ]; then
   fail "agy hooks.json missing at $AGY_HOOKS"
 fi
 
-# 6. gemini-guard live dry-run self-test (stdin pipe only — zero side effects)
+# 7. gemini-guard live dry-run self-test (stdin pipe only — zero side effects)
 guard_ok=true
 out=$(printf '%s' '{"hookEventName":"PreToolUse","toolCall":{"id":"d1","name":"run_command","args":{"CommandLine":"wipefs /dev/sdb"}}}' | AGY_NO_USERNS_FILE="$NO_USERNS" "$GUARD_BIN" 2>/dev/null || true)
 printf '%s' "$out" | jq -e '.decision == "deny"' >/dev/null 2>&1 || { fail "gemini-guard self-test: wipefs not denied ($out)"; guard_ok=false; }
@@ -231,15 +329,18 @@ printf '%s' "$out" | jq -e '.decision == "force_ask"' >/dev/null 2>&1 || { fail 
 out=$(printf '%s' '{"hookEventName":"PreToolUse","toolCall":{"id":"d4","name":"write_file","args":{"UnknownArg":"/host/boot/x"}}}' | AGY_NO_USERNS_FILE="$NO_USERNS" "$GUARD_BIN" 2>/dev/null || true)
 printf '%s' "$out" | jq -e '.decision == "force_ask"' >/dev/null 2>&1 || { fail "gemini-guard self-test: unknown arg did not fail-safe ($out)"; guard_ok=false; }
 
-out=$(printf '%s' '{"hookEventName":"PreToolUse","toolCall":{"id":"d5","name":"run_command","args":{"CommandLine":"docker ps"}}}' | AGY_NO_USERNS_FILE="$NO_USERNS" "$GUARD_BIN" 2>/dev/null || true)
+out=$(printf '%s' '{"hookEventName":"PreToolUse","toolCall":{"id":"d5","name":"run_command","args":{"CommandLine":"docker ps > /root/.bashrc"}}}' | AGY_NO_USERNS_FILE="$NO_USERNS" "$GUARD_BIN" 2>/dev/null || true)
+printf '%s' "$out" | jq -e '.decision == "force_ask"' >/dev/null 2>&1 || { fail "gemini-guard self-test: output redirect did not force_ask ($out)"; guard_ok=false; }
+
+out=$(printf '%s' '{"hookEventName":"PreToolUse","toolCall":{"id":"d6","name":"run_command","args":{"CommandLine":"docker ps"}}}' | AGY_NO_USERNS_FILE="$NO_USERNS" "$GUARD_BIN" 2>/dev/null || true)
 if [ -f "$NO_USERNS" ]; then
   printf '%s' "$out" | jq -e '.decision == "allow" and .overwrite.BypassSandbox == true' >/dev/null 2>&1 || { fail "gemini-guard self-test: docker ps allow/BypassSandbox failed ($out)"; guard_ok=false; }
 else
   printf '%s' "$out" | jq -e '.decision == "allow"' >/dev/null 2>&1 || { fail "gemini-guard self-test: docker ps not allowed ($out)"; guard_ok=false; }
 fi
-[ "$guard_ok" = true ] && ok "gemini-guard dry-run self-test: 5/5 checks passed (deny, force_ask, rules-protect, fail-safe, allow)"
+[ "$guard_ok" = true ] && ok "gemini-guard dry-run self-test: 6/6 checks passed (deny, force_ask, rules-protect, fail-safe, redirect, allow)"
 
-# 7. Process healthcheck (live mode only)
+# 8. Process healthcheck (live mode only)
 if [ "$CI_MODE" = false ] && [ -x "$BIN_DIR/healthcheck" ]; then
   if "$BIN_DIR/healthcheck" >/dev/null 2>&1; then
     ok "Container healthcheck: healthy"

@@ -58,21 +58,21 @@ fi
 SETTINGS_DEFAULT="$SHARE/settings.json"
 SETTINGS=/root/.gemini/settings.json
 SETTINGS_STAMP=/root/.gemini/.gemini-unraid-manager-settings-version
-SETTINGS_VERSION=2   # bump whenever settings.json gains keys existing installs should receive
+SETTINGS_VERSION=3   # bump whenever settings.json gains keys existing installs should receive
 stamp=$(cat "$SETTINGS_STAMP" 2>/dev/null || true)
 case "$stamp" in ''|*[!0-9]*) stamp=0 ;; esac
 if [ ! -f "$SETTINGS" ]; then
   cp "$SETTINGS_DEFAULT" "$SETTINGS"
   echo "$SETTINGS_VERSION" > "$SETTINGS_STAMP"
 elif [ "$stamp" -lt "$SETTINGS_VERSION" ]; then
-  if gemini-settings-merge "$SETTINGS_DEFAULT" "$SETTINGS" > "$SETTINGS.merged" 2>/dev/null; then
+  if gemini-settings-merge "$SETTINGS_DEFAULT" "$SETTINGS" > "$SETTINGS.merged" 2>/dev/null && [ -s "$SETTINGS.merged" ]; then
     cp "$SETTINGS" "$SETTINGS.bak"
     mv "$SETTINGS.merged" "$SETTINGS"
     echo "$SETTINGS_VERSION" > "$SETTINGS_STAMP"
-    echo "settings.json: merged in the shipped defaults (guard hook, approval mode) underneath your settings (backup: settings.json.bak)."
+    echo "settings.json: merged in the shipped defaults (guard & audit hooks, approval mode) underneath your settings (backup: settings.json.bak)."
   else
     rm -f "$SETTINGS.merged"
-    echo "Warning: settings.json is not valid JSON; the shipped defaults were not merged in."
+    echo "Warning: settings.json is not valid JSON (or disk full); the shipped defaults were not merged in."
   fi
 fi
 
@@ -97,20 +97,20 @@ rm -f /root/.gemini/policies/unraid-manager.toml
 AGY_SETTINGS_DEFAULT="$SHARE/agy/settings.json"
 AGY_SETTINGS=/root/.gemini/antigravity-cli/settings.json
 AGY_STAMP=/root/.gemini/antigravity-cli/.gemini-unraid-manager-settings-version
-AGY_SETTINGS_VERSION=6
+AGY_SETTINGS_VERSION=7
 agy_stamp=$(cat "$AGY_STAMP" 2>/dev/null || true)
 case "$agy_stamp" in ''|*[!0-9]*) agy_stamp=0 ;; esac
 if [ ! -f "$AGY_SETTINGS" ]; then
   cp "$AGY_SETTINGS_DEFAULT" "$AGY_SETTINGS"
   echo "$AGY_SETTINGS_VERSION" > "$AGY_STAMP"
 elif [ "$agy_stamp" -lt "$AGY_SETTINGS_VERSION" ]; then
-  if gemini-settings-merge --agy-settings "$AGY_SETTINGS_DEFAULT" "$AGY_SETTINGS" > "$AGY_SETTINGS.merged" 2>/dev/null; then
+  if gemini-settings-merge --agy-settings "$AGY_SETTINGS_DEFAULT" "$AGY_SETTINGS" > "$AGY_SETTINGS.merged" 2>/dev/null && [ -s "$AGY_SETTINGS.merged" ]; then
     agent_mode_migrated=false
     # One-time migration (v5): agy >= 1.5.7 defaults absent agentMode to "auto"
     # (which enables the Linux user-namespace terminal sandbox and fails inside
     # default Docker seccomp). Set explicit "" (default mode) when absent.
     if [ "$agy_stamp" -lt 5 ] && ! jq -e 'has("agentMode")' "$AGY_SETTINGS.merged" >/dev/null 2>&1; then
-      if gemini-settings-merge --agy-ensure-agent-mode "$AGY_SETTINGS.merged" > "$AGY_SETTINGS.merged2" 2>/dev/null; then
+      if gemini-settings-merge --agy-ensure-agent-mode "$AGY_SETTINGS.merged" > "$AGY_SETTINGS.merged2" 2>/dev/null && [ -s "$AGY_SETTINGS.merged2" ]; then
         mv "$AGY_SETTINGS.merged2" "$AGY_SETTINGS.merged"
         agent_mode_migrated=true
       else
@@ -126,18 +126,18 @@ elif [ "$agy_stamp" -lt "$AGY_SETTINGS_VERSION" ]; then
     fi
     if [ "${AGY_ADD_SHIPPED_ALLOW:-false}" != "true" ]; then
       missing=$(gemini-settings-merge --agy-missing-allow "$AGY_SETTINGS_DEFAULT" "$AGY_SETTINGS" 2>/dev/null | tr '\n' ' ')
-      [ -z "$missing" ] || echo "antigravity-cli/settings.json: your allow list was left as is (set AGY_ADD_SHIPPED_ALLOW=true to add shipped entries); missing: $missing"
+      [ -z "$missing" ] || echo "antigravity-cli/settings.json: your allow list was left as is (run 'gemini-config add-allow' or set AGY_ADD_SHIPPED_ALLOW=true to add shipped entries); missing: $missing"
     fi
   else
     rm -f "$AGY_SETTINGS.merged"
-    echo "Warning: antigravity-cli/settings.json is not valid JSON; shipped defaults were not merged in."
+    echo "Warning: antigravity-cli/settings.json is not valid JSON (or disk full); shipped defaults were not merged in."
   fi
 fi
 # Optional one-shot opt-in: union any missing shipped read-only allow rules.
 if [ "${AGY_ADD_SHIPPED_ALLOW:-false}" = "true" ] && [ -f "$AGY_SETTINGS" ]; then
   missing=$(gemini-settings-merge --agy-missing-allow "$AGY_SETTINGS_DEFAULT" "$AGY_SETTINGS" 2>/dev/null | tr '\n' ' ')
   if [ -n "$missing" ]; then
-    if gemini-settings-merge --agy-add-allow "$AGY_SETTINGS_DEFAULT" "$AGY_SETTINGS" > "$AGY_SETTINGS.merged" 2>/dev/null; then
+    if gemini-settings-merge --agy-add-allow "$AGY_SETTINGS_DEFAULT" "$AGY_SETTINGS" > "$AGY_SETTINGS.merged" 2>/dev/null && [ -s "$AGY_SETTINGS.merged" ]; then
       cp "$AGY_SETTINGS" "$AGY_SETTINGS.bak"
       mv "$AGY_SETTINGS.merged" "$AGY_SETTINGS"
       echo "antigravity-cli/settings.json: added shipped read-only allow entries (AGY_ADD_SHIPPED_ALLOW=true): $missing"
@@ -153,17 +153,17 @@ AGY_HOOKS=/root/.gemini/config/hooks.json
 if [ ! -f "$AGY_HOOKS" ]; then
   cp "$AGY_HOOKS_DEFAULT" "$AGY_HOOKS"
 else
-  if gemini-settings-merge --agy-hooks "$AGY_HOOKS_DEFAULT" "$AGY_HOOKS" > "$AGY_HOOKS.merged" 2>/dev/null; then
+  if gemini-settings-merge --agy-hooks "$AGY_HOOKS_DEFAULT" "$AGY_HOOKS" > "$AGY_HOOKS.merged" 2>/dev/null && [ -s "$AGY_HOOKS.merged" ]; then
     if ! cmp -s "$AGY_HOOKS" "$AGY_HOOKS.merged"; then
       cp "$AGY_HOOKS" "$AGY_HOOKS.bak"
       mv "$AGY_HOOKS.merged" "$AGY_HOOKS"
-      echo "config/hooks.json: added gemini-guard hook (backup: hooks.json.bak)."
+      echo "config/hooks.json: updated gemini-guard / gemini-audit hooks (backup: hooks.json.bak)."
     else
       rm -f "$AGY_HOOKS.merged"
     fi
   else
     rm -f "$AGY_HOOKS.merged"
-    echo "Warning: config/hooks.json is not valid JSON; gemini-guard hook was not merged in."
+    echo "Warning: config/hooks.json is not valid JSON (or disk full); hooks were not merged in."
   fi
 fi
 
@@ -210,6 +210,23 @@ case "$DOCKER_MODE" in
     fi
     ;;
   *) echo "Warning: no Docker access. Is the gemini-unraid-manager-guardian container running?" ;;
+esac
+
+# ── Audit log switch (template: Audit Log, default true) ─────────────────────
+audit_notice() {
+  jq -cn --arg t "$1" '{hook_event_name: "ConfigChange", source: "container", file_path: $t}' \
+    | gemini-audit --notice >/dev/null 2>&1 || true
+}
+AUDIT_LABEL="on (Docker logs)"
+case "${AUDIT_LOG:-true}" in
+  false|False|FALSE|no|off|0)
+    audit_notice "audit log switched off (AUDIT_LOG=false in container settings); tool calls are not logged until set to true"
+    AUDIT_LABEL="off (AUDIT_LOG=false)" ;;
+  *)
+    audit_notice "audit log on (container start)"
+    if [ -S "$GUARDIAN_DIR/audit.sock" ]; then
+      AUDIT_LABEL="on (Docker logs + guardian/Unraid syslog)"
+    fi ;;
 esac
 
 # ── Fast-path GEMINI.md seed (non-blocking boot) ─────────────────────────────
@@ -311,7 +328,7 @@ esac
 echo "------------------------------------------------------------------------"
 echo "Gemini Unraid Manager is running (CLI: $AGENT_CLI)."
 if [ "$RC_ACTIVE" = true ] && [ "$REMOTE_CONTROL_MODE" = "interactive" ]; then
-  echo "  Remote  : https://antigravity.google.com  (interactive: '$(hostname)-…')"
+  echo "  Remote  : https://antigravity.google.com  (interactive: '$(hostname)-...')"
 elif [ "$RC_ACTIVE" = true ]; then
   echo "  Remote  : https://antigravity.google.com  (instance: '$REMOTE_CONTROL_NAME')"
 elif [ "$AGENT_CLI" = "agy" ]; then
@@ -321,7 +338,9 @@ else
 fi
 echo "  Console : Unraid Docker tab -> Console  (or: docker exec -it $(hostname) bash)"
 echo "  Access  : $DOCKER_LABEL  |  Boot flash: $BOOT_MODE_LABEL"
+echo "  Audit   : $AUDIT_LABEL"
 gemini-login --status 2>/dev/null | sed 's/^/  /' || true
+echo "  Start   : Sign in once in Console (if needed), then open WebUI / Console and ask a question"
 echo "  Tools   : detach with Ctrl-b d, then run 'doctor' or 'gemini-config'"
 echo "------------------------------------------------------------------------"
 
@@ -329,6 +348,7 @@ echo "------------------------------------------------------------------------"
 # daemon, background scan, and tmux server first so shutdown is fast and clean.
 TAIL_PID=""
 shutdown() {
+  audit_notice "container stopping"
   if [ -n "$BG_SCAN_PID" ]; then kill -TERM "$BG_SCAN_PID" 2>/dev/null || true; fi
   if [ -n "$RC_DAEMON_PID" ]; then
     kill -TERM "$RC_DAEMON_PID" 2>/dev/null || true

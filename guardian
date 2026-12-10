@@ -2,7 +2,7 @@
 # guardian — entrypoint of the gemini-unraid-manager-guardian container
 # (unraid-template-guardian.xml): this image, started with `guardian`.
 #
-# It holds the real Docker socket and gives gemini-unraid-manager two unix
+# It holds the real Docker socket and gives gemini-unraid-manager three unix
 # sockets in $GUARDIAN_DIR (on the host /var/run/gemini-guardian, which the
 # manager mounts read-only):
 #
@@ -13,15 +13,19 @@
 #                environment, where passwords live).
 #   scan.sock    one fixed, read-only scan of the host (host-scan.sh), see
 #                guardian-scan.
+#   audit.sock   the audit log: one line per tool call, written to this
+#                container's log and the Unraid syslog, where the agent cannot
+#                erase it; see guardian-audit.
 #
 # The rules live here, in the image, not in the template: an update brings
 # new rules, and a template edit cannot widen them. Anyone who wants more
 # mounts the raw socket into the manager instead (full mode, see the README).
 #
-# The guardian is privileged with --pid=host only for the scan (it enters the
-# host's namespaces). The proxy runs without any capabilities. Nothing the
-# manager can write is read here: its mount of the directory is read-only.
-# If either service stops, the guardian exits and Docker restarts it.
+# The guardian is privileged with --pid=host only for the scan and file watch
+# (it enters the host's namespaces / reads /proc/<pid>/root). The proxy runs
+# without any capabilities. Nothing the manager can write is read here: its
+# mount of the directory is read-only. If any core service stops, the guardian
+# exits and Docker restarts it.
 set -uo pipefail
 
 DIR="${GUARDIAN_DIR:-/guardian}"
@@ -51,14 +55,16 @@ ALLOW_POST="$API/containers/$NAME/(start|stop|restart)"
 
 children=()
 startscan=""
+watcher=""
 stop() {
+  [ -z "$watcher" ] || { pkill -P "$watcher" 2>/dev/null; kill "$watcher" 2>/dev/null; }
   kill "${children[@]}" $startscan 2>/dev/null
   wait "${children[@]}" 2>/dev/null
-  rm -f "$DIR/docker.sock" "$DIR/scan.sock" "$PIDFILE"
+  rm -f "$DIR/docker.sock" "$DIR/scan.sock" "$DIR/audit.sock" "$PIDFILE"
 }
 trap 'stop; exit 0' TERM INT
 
-rm -f "$DIR/docker.sock" "$DIR/scan.sock"
+rm -f "$DIR/docker.sock" "$DIR/scan.sock" "$DIR/audit.sock"
 
 # The proxy: empty environment (no SP_* variable can add rules), no
 # capabilities, no way to regain any. As uid 0 it still owns the sockets.
@@ -74,16 +80,29 @@ env -i setpriv --no-new-privs --inh-caps=-all --bounding-set=-all -- \
     -watchdoginterval=60 -stoponwatchdog &
 children+=($!)
 
-# The scan service: one guardian-scan per connection. It reads one word of
-# the request and nothing else. -t: after the client has sent its word
-# (end of its input), wait for the scan's reply instead of socat's default
-# half second; a scan is bounded by HOST_SCAN_TIMEOUT. At most 8
-# connections at a time.
+# The scan service: one guardian-scan per connection.
 socat -t 300 "UNIX-LISTEN:$DIR/scan.sock,fork,max-children=8,mode=0600,unlink-early" EXEC:/usr/local/bin/guardian-scan &
 children+=($!)
 
+# The audit service: one guardian-audit per connection (writes to stderr + host syslog).
+socat -t 5 "UNIX-LISTEN:$DIR/audit.sock,fork,max-children=16,mode=0600,unlink-early" EXEC:/usr/local/bin/guardian-audit &
+children+=($!)
+
+# Periodic file integrity watcher for manager containers using this guardian.
+# Restarts itself on exit without taking the guardian down.
+case "${GUARDIAN_WATCH_INTERVAL:-}" in ''|0|*[!0-9]*) restart_after=60 ;; *) restart_after=$GUARDIAN_WATCH_INTERVAL ;; esac
+( while :; do
+    GUARDIAN_DOCKER_SOCK="$RAW" /usr/local/bin/guardian-watch &
+    wait $!; rc=$?
+    printf 'gemini-audit %s watch - :: the file check stopped (exit code %s); starting it again in %s s\n' \
+      "$(date '+%Y-%m-%d %H:%M:%S')" "$rc" "$restart_after" \
+      | GUARDIAN_AUDIT_UNLIMITED=1 /usr/local/bin/guardian-audit
+    sleep "$restart_after"
+  done ) &
+watcher=$!
+
 echo $$ > "$PIDFILE"
-echo "guardian: Docker API filtered at $DIR/docker.sock, host scan at $DIR/scan.sock"
+echo "guardian: Docker API filtered at $DIR/docker.sock, host scan at $DIR/scan.sock, audit log at $DIR/audit.sock"
 echo "guardian: allowed GET  $ALLOW_GET"
 echo "guardian: allowed HEAD $ALLOW_HEAD"
 echo "guardian: allowed POST $ALLOW_POST"

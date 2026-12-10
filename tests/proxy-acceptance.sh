@@ -245,6 +245,17 @@ case "$out" in
 esac
 out=$(mgr "logs --since 1h --tail 5 $TARGET" 2>&1)
 case "$out" in *hello-from-target*) pass "logs helper with --since/--tail" ;; *) fail "logs helper options: $out" ;; esac
+out=$(mgr "logs $TARGET --grep hello-from -i" 2>&1)
+case "$out" in *"filtered"*hello-from-target*) pass "logs helper --grep -i through the guardian" ;; *) fail "logs --grep through guardian: $out" ;; esac
+# audit.sock: verify audit socket exists and gemini-audit delivers a line to the guardian log.
+if [ -S "$SOCKDIR/audit.sock" ]; then pass "guardian exposes audit.sock"; else fail "guardian audit.sock missing"; fi
+mgr 'printf "%s" "{\"hookEventName\":\"PreToolUse\",\"conversationId\":\"acc12345\",\"toolCall\":{\"id\":\"c1\",\"name\":\"run_command\",\"args\":{\"CommandLine\":\"docker ps\",\"toolSummary\":\"acceptance probe\"}}}" | gemini-audit >/dev/null'
+sleep 1
+if raw logs "$GUARDIAN" 2>&1 | grep -q 'acceptance probe'; then
+  pass "gemini-audit delivers tool call to guardian log via audit.sock"
+else
+  fail "audit line did not reach guardian log"
+fi
 # Informational: whether the plain CLI still reads logs without inspect.
 if mgr "docker logs $TARGET" >/dev/null 2>&1; then
   echo "  info docker logs works without container inspect"

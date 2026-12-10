@@ -88,6 +88,7 @@ at=$(get SCAN_AT)
   block "SMART (disk: model, health, counters):" "$(lines SMART | awk -F: '
     NF >= 4 { printf "%s: %s, %s, %s\n", $1, $2, $3, $4; next }
     { printf "%s: %s\n", $1, $2 }')"
+  block "Disk & flash usage (mount fs used/size (pct) avail):" "$(lines DF)"
   block "Pools:" "$(csv POOLS)"
   block "Shares:" "$(csv SHARES)"
   block "VMs (name:state):" "$(lines VMS)"
