@@ -385,6 +385,11 @@ while IFS= read -r seg; do
   fi
 done < <(printf '%s\n' "$norm" | grep -Eo -- "$GIT_CFG_SEG" || true)
 
+# Flash drive check (only when mounted rw; more specific rules above win first).
+if printf '%s\n' "$norm" | grep -Eq -- "$FLASH_TOUCH" && [ "$("$SCRIPT_DIR/boot-mode")" = "rw" ]; then
+  emit_ask "gemini-guard: works with files on the Unraid flash drive, where the server's configuration lives. A wrong change there can stop Unraid from booting properly; check the path and whether anything is written."
+fi
+
 # Archive extraction into sensitive system, home, or config directories
 # (tar -x, unzip, cpio -i): archives can plant files inside ~/.gemini, ~/.ssh,
 # /usr/local/bin, or /host/boot without naming them on the command line.
@@ -396,11 +401,6 @@ if printf '%s\n' "$norm" | grep -Eq -- "$ARCH_SENSITIVE"; then
   elif printf '%s\n' "$norm" | grep -Eq -- "${B}unzip${T}" && ! printf '%s\n' "$norm" | grep -Eq -- "${B}unzip[[:space:]]+([^;&|]*[[:space:]])?(-[[:alpha:]]*[lvtZ]|-h|--help)${T}"; then
     emit_ask "gemini-guard: extracts a zip archive into a sensitive home, system, or config directory. Archives can overwrite guardrails, SSH keys, or rules without naming them here; review the archive and destination before approving."
   fi
-fi
-
-# Flash drive check (only when mounted rw; more specific rules above win first).
-if printf '%s\n' "$norm" | grep -Eq -- "$FLASH_TOUCH" && [ "$("$SCRIPT_DIR/boot-mode")" = "rw" ]; then
-  emit_ask "gemini-guard: works with files on the Unraid flash drive, where the server's configuration lives. A wrong change there can stop Unraid from booting properly; check the path and whether anything is written."
 fi
 
 # ── Output redirection & tee/sponge/dd file-write guard ────────────────────────

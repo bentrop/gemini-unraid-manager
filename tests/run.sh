@@ -1408,6 +1408,7 @@ echo "doctor and gemini-config"
 DDIR="$TMP/doctor-test"; mkdir -p "$DDIR/config/skills"
 cp "$ROOT/agy/settings.json" "$DDIR/agy-settings.json"
 cp "$ROOT/agy/hooks.json" "$DDIR/hooks.json"
+chmod 600 "$DDIR/agy-settings.json" "$DDIR/hooks.json"
 # Symlink skills exactly like entrypoint.sh does, verifying `find -L` follows them.
 for sd in "$ROOT/skills"/*; do ln -sfn "$sd" "$DDIR/config/skills/$(basename "$sd")"; done
 out=$(PATH="$TMP/bin:$PATH" AGENT_CLI=agy GEMINI_MD_SHARE="$ROOT" \

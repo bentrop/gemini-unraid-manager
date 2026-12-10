@@ -341,7 +341,8 @@ if [ -f "$AGY_HOOKS" ]; then
     fail "agy hooks.json does not have /usr/local/bin/gemini-guard active ($AGY_HOOKS)"
   fi
   if jq -e '(.["gemini-audit"].enabled? != false) and ([.. | objects | select(.command? == "/usr/local/bin/gemini-audit")] | length > 0)' "$AGY_HOOKS" >/dev/null 2>&1; then
-    audit_env=$(tr '\0' '\n' < /proc/1/environ 2>/dev/null | sed -n 's/^AUDIT_LOG=//p' | tail -n 1)
+    audit_env=""
+    [ -r /proc/1/environ ] && audit_env=$(tr '\0' '\n' < /proc/1/environ 2>/dev/null | sed -n 's/^AUDIT_LOG=//p' | tail -n 1)
     case "${audit_env:-${AUDIT_LOG:-true}}" in
       false|False|FALSE|no|off|0)
         info "Audit log: switched off (AUDIT_LOG=false)" ;;
@@ -409,11 +410,11 @@ for extra_f in "$AGY_SETTINGS" "$AGY_HOOKS"; do
 done
 
 if [ "${#perm_write_bad[@]}" -gt 0 ]; then
-  sample=$(printf '%s\n' "${perm_write_bad[@]}" | head -5 | paste -sd ', ' -)
+  sample=$(printf '%s\n' "${perm_write_bad[@]}" | head -5 | paste -sd ',' - | sed 's/,/, /g')
   [ "${#perm_write_bad[@]}" -gt 5 ] && sample="$sample, ... (${#perm_write_bad[@]} total)"
   fail "Sensitive files are group/world-writable: $sample — restart the container to auto-repair (or run chmod 600 on files / 700 on dirs)"
 elif [ "${#perm_read_bad[@]}" -gt 0 ]; then
-  sample=$(printf '%s\n' "${perm_read_bad[@]}" | head -5 | paste -sd ', ' -)
+  sample=$(printf '%s\n' "${perm_read_bad[@]}" | head -5 | paste -sd ',' - | sed 's/,/, /g')
   [ "${#perm_read_bad[@]}" -gt 5 ] && sample="$sample, ... (${#perm_read_bad[@]} total)"
   warn "Sensitive files are group/world-readable: $sample — restart the container to auto-repair to 0600/0700"
 elif [ "$CI_MODE" = false ] || [ -d "$PERM_HOME/.gemini" ] || [ -f "$AGY_SETTINGS" ]; then
