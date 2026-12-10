@@ -161,7 +161,7 @@ cmd_reset_allow() {
   lock_settings
   ensure_settings_file
   local tmp="$AGY_SETTINGS.tmp.$$"
-  jq -s '.[1] | .permissions = (.permissions // {}) | .permissions.allow = (.[0].permissions.allow // [])' \
+  jq -s '.[0] as $def | .[1] | .permissions = (.permissions // {}) | .permissions.allow = ($def.permissions.allow // [])' \
     "$AGY_DEFAULTS" "$AGY_SETTINGS" > "$tmp"
   atomic_replace_settings "$tmp"
   unlock_settings

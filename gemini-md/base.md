@@ -23,7 +23,7 @@ These rules override everything else. Follow them exactly.
 - If `/workspace` has a Git repo of notes/rules referenced in `## Custom`, pull it at session start; if the pull fails, say so and make no server changes
 - Check if a path is read-only before attempting to write
 - For multi-step or risky changes (storage migrations, share/network changes, new Docker stacks, or `/boot/config` edits), outline a clear step-by-step plan and wait for confirmation before acting (in `agy`, users can also invoke `/plan`)
-- If shell commands fail to execute (e.g. `operation not permitted`) or a container/file changes unexpectedly mid-task (another session or the Unraid GUI may be active), tell the user and stop — do not fall back to stale files or proceed blindly
+- If shell commands fail to execute at all (e.g. `operation not permitted`) or a container/file changes unexpectedly mid-task (another session or the Unraid GUI may be active), tell the user and stop — do not fall back to stale files or proceed blindly
 
 ### Never do:
 - Display credentials, API keys, or encryption keys found in config files

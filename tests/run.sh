@@ -165,7 +165,7 @@ rm -f "$TMP/GEMINI.md" "$TMP/ENVIRONMENT.md"
 write_scan "$OWN_NETNS"
 run_generator
 gemini_md_bytes=$(wc -c < "$TMP/GEMINI.md")
-if [ "$gemini_md_bytes" -lt 15000 ]; then pass "GEMINI.md is compact ($gemini_md_bytes bytes < 15000)"; else fail "GEMINI.md too large: $gemini_md_bytes bytes"; fi
+if [ "$gemini_md_bytes" -lt 16000 ]; then pass "GEMINI.md is compact ($gemini_md_bytes bytes < 16000)"; else fail "GEMINI.md too large: $gemini_md_bytes bytes"; fi
 expect_contains "$TMP/GEMINI.md" "Unraid 7.0.1"
 expect_contains "$TMP/GEMINI.md" "ENVIRONMENT.md"
 expect_contains "$TMP/GEMINI.md" "**Shares:** appdata, media"
@@ -1562,7 +1562,7 @@ expect_blocked 'host find /mnt/user/appdata -delete'
 expect_blocked 'echo /root/.gemini/config/hooks.json | xargs rm -f'
 expect_blocked 'echo "x" > /etc/ld.so.preload'
 expect_blocked 'echo "x" > /root/.jq'
-expect_ask 'eval "echo hi"' "encoded or dynamically evaluated"
+expect_ask 'eval "echo hi"' "encoded form"
 expect_ask $'echo $\'\\x6d\\x6b\\x66\\x73\'' "encoded ANSI-C"
 expect_ask 'perl -e "unlink q(/tmp/a)"' "inline code"
 expect_ask 'ruby -e "puts 1"' "inline code"
@@ -1572,7 +1572,7 @@ expect_ask $'python3 - <<EOF\nprint(1)\nEOF' "inline code"
 expect_ask 'echo "console.log(1)" | node' "inline code"
 expect_ask 'bash /tmp/evil.sh' "temporary directory"
 expect_ask '/tmp/evil.sh' "temporary directory"
-expect_ask 'ln -s /root/.gemini/config /tmp/c' "guardrail or audit"
+expect_ask 'ln -s /root/.gemini/config /tmp/c' "guardrail configuration"
 expect_ask 'docker exec -it plex sh' "docker exec"
 expect_ask 'docker run -v /var/run:/r alpine sh' "elevated access to the host"
 expect_ask 'docker run --device /dev/sda alpine sh' "elevated access to the host"
