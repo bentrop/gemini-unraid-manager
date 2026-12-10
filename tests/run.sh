@@ -1490,7 +1490,9 @@ expect_ask '(docker ps) > /workspace/subshell.txt' "redirects command output"
 expect_ask 'docker ps 2>/dev/null > /workspace/hidden.txt' "redirects command output"
 expect_ask 'docker ps > /dev/null2' "redirects command output"
 expect_ask 'docker ps > /tmp/../workspace/escape.txt' "redirects command output"
+# shellcheck disable=SC2016 # literal $VAR test payloads for gemini-guard
 expect_ask 'docker ps > /tmp/foo$BAR' "redirects command output"
+# shellcheck disable=SC2016 # literal $f test payload for gemini-guard
 expect_ask 'f=/workspace/x; docker ps > $f' "redirects command output"
 expect_ask 'docker ps | tee /workspace/out.txt' "tee/sponge"
 expect_ask 'docker ps | tee -a /root/.ssh/authorized_keys' "tee/sponge"
