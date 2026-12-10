@@ -61,6 +61,7 @@ TASKS=(
 )
 
 # Normalize each denied_actions entry (string or object) into a compact label.
+# shellcheck disable=SC2016
 JQ_PARSE='
   def fmt_action:
     if type == "string" then .
