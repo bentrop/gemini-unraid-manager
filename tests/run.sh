@@ -1960,12 +1960,12 @@ expect_ask 'git config -f /root/.gitconfig --unset credential.helper' "Git confi
 expect_ask 'git config set --global credential.helper store' "Git configuration"
 expect_ask 'git config --global --list --add user.name Foo' "Git configuration"
 expect_ask 'git -C /workspace/repo config core.hooksPath /tmp/hooks' "Git configuration"
-expect_allow 'git config --list'
-expect_allow 'git config -l'
-expect_allow 'git config --global --list'
-expect_allow 'git config --global -l'
-expect_allow 'git config --global --get user.name'
-expect_allow 'git config --file ~/.gitconfig --get user.name'
+expect_allowed 'git config --list'
+expect_allowed 'git config -l'
+expect_allowed 'git config --global --list'
+expect_allowed 'git config --global -l'
+expect_allowed 'git config --global --get user.name'
+expect_allowed 'git config --file ~/.gitconfig --get user.name'
 
 expect_ask 'tar -xf /tmp/payload.tar -C /root' "extracts an archive"
 expect_ask 'tar -xf /tmp/payload.tar -C /' "extracts an archive"
@@ -1974,9 +1974,9 @@ expect_ask 'cd /root && tar xf /tmp/payload.tar' "extracts an archive"
 expect_ask 'unzip /tmp/payload.zip -d /root' "extracts a zip archive"
 expect_ask 'unzip /tmp/payload.zip -d /host/boot' "extracts a zip archive"
 expect_ask 'cpio -id < /tmp/x.cpio && cd /root' "extracts an archive"
-expect_allow 'tar -tf /tmp/payload.tar -C /root'
-expect_allow 'tar -xf /tmp/payload.tar -C /tmp/work'
-expect_allow 'unzip -l /tmp/payload.zip -d /root'
+expect_allowed 'tar -tf /tmp/payload.tar -C /root'
+expect_allowed 'tar -xf /tmp/payload.tar -C /tmp/work'
+expect_allowed 'unzip -l /tmp/payload.zip -d /root'
 
 expect_ask 'cp /tmp/rc ~/.bashrc' "instruction, rule, or shell startup"
 expect_ask 'mv /tmp/rc ~/.profile' "instruction, rule, or shell startup"
