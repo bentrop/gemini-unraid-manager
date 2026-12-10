@@ -298,7 +298,8 @@ raw stop "$GUARDIAN" >/dev/null
 # guardian mount alone is enough.
 raw run -d --name "$MGR" -v "$SOCKDIR:/run/guardian:ro" -e REMOTE_CONTROL=false "$IMAGE" >/dev/null
 for _ in $(seq 90); do raw logs "$MGR" 2>&1 | grep -q 'Gemini Unraid Manager is running' && break; sleep 1; done
-if raw logs "$MGR" 2>&1 | grep -q 'no Docker access'; then pass "manager without guardian: says so"; else fail "manager log: $(raw logs "$MGR" 2>&1 | tail -5)"; fi
+mgr_log=$(raw logs "$MGR" 2>&1 || true)
+if printf '%s\n' "$mgr_log" | grep -q 'no Docker access'; then pass "manager without guardian: says so"; else fail "manager log: $(printf '%s\n' "$mgr_log" | tail -5)"; fi
 raw start "$GUARDIAN" >/dev/null
 for _ in $(seq 30); do raw logs "$MGR" 2>&1 | grep -q 'guardian is reachable now' && break; sleep 1; done
 # A plain `docker exec` (User Scripts, cron) has no DOCKER_HOST either.

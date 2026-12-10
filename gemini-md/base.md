@@ -19,6 +19,8 @@ These rules override everything else. Follow them exactly.
 ### Always do first:
 - Read a config file before modifying it — show the user what will change
 - Use read-only commands first when troubleshooting (`logs <container>`, `host-status`, `cat`; with the raw Docker socket also `docker inspect`, `host zpool status`, `host btrfs fi show`)
+- Run allowed read-only commands one at a time, unpiped, and read the raw output — no `&&`/`;` chains, `echo` separators, or pipes to `grep`/`head`/`tail`/`wc`/`jq` (one unlisted part prompts for the whole call)
+- If `/workspace` has a Git repo of notes/rules referenced in `## Custom`, pull it at session start; if the pull fails, say so and make no server changes
 - Check if a path is read-only before attempting to write
 - For multi-step or risky changes (storage migrations, share/network changes, new Docker stacks, or `/boot/config` edits), outline a clear step-by-step plan and wait for confirmation before acting (in `agy`, users can also invoke `/plan`)
 - If shell commands fail to execute at all (e.g. `operation not permitted`, sandbox errors, or broken tool execution), tell the user clearly and stop — do not silently fall back to stale local files or proceed with changes

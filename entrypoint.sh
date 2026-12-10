@@ -97,7 +97,7 @@ rm -f /root/.gemini/policies/unraid-manager.toml
 AGY_SETTINGS_DEFAULT="$SHARE/agy/settings.json"
 AGY_SETTINGS=/root/.gemini/antigravity-cli/settings.json
 AGY_STAMP=/root/.gemini/antigravity-cli/.gemini-unraid-manager-settings-version
-AGY_SETTINGS_VERSION=5
+AGY_SETTINGS_VERSION=6
 agy_stamp=$(cat "$AGY_STAMP" 2>/dev/null || true)
 case "$agy_stamp" in ''|*[!0-9]*) agy_stamp=0 ;; esac
 if [ ! -f "$AGY_SETTINGS" ]; then

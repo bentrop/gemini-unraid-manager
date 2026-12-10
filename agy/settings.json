@@ -6,6 +6,8 @@
   "permissions": {
     "allow": [
       "read_file(/workspace)",
+      "read_file(/root/.gemini/config/skills)",
+      "read_file(/usr/local/share/gemini-unraid-manager/skills)",
       "command(docker ps)",
       "command(docker logs)",
       "command(logs)",
