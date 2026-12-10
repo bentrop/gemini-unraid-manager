@@ -4,7 +4,7 @@
 
 <h1 align="center">Gemini Unraid Manager</h1>
 
-An **community container for Unraid** running Google's [Antigravity CLI (`agy`)](https://antigravity.google) or [Gemini CLI (`gemini`)](https://github.com/google-gemini/gemini-cli) as an interactive **Unraid system administrator** - reachable from your **browser or phone** ([antigravity.google.com](https://antigravity.google.com)), the **Unraid web console**, or **SSH**. Switch CLIs anytime via `AGENT_CLI=agy|gemini` - **if you are not sure which one to choose, stick with the default `agy`** (works with personal Google AI Pro / Ultra accounts and includes browser/phone Remote Control).
+A **community container for Unraid** running Google's [Antigravity CLI (`agy`)](https://antigravity.google) or [Gemini CLI (`gemini`)](https://github.com/google-gemini/gemini-cli) as an interactive **Unraid system administrator** - reachable from your **browser or phone** ([antigravity.google.com](https://antigravity.google.com)), the **Unraid web console**, or **SSH**. Switch CLIs anytime via `AGENT_CLI=agy|gemini` - **if you are not sure which one to choose, stick with the default `agy`** (works with personal Google AI Pro / Ultra accounts and includes browser/phone Remote Control).
 
 Ported from [mygrexit/claude-unraid-manager](https://github.com/mygrexit/claude-unraid-manager) (socket proxy design and initial version by drxen00).
 
