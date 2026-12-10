@@ -21,6 +21,7 @@
 # rate limit and is prefixed "guardian"; socket lines starting with "guardian "
 # are marked "(not from gemini-audit)").
 set -uo pipefail
+umask 077
 
 host_path() {
   local p=$1 t _
@@ -76,10 +77,10 @@ if [ "${GUARDIAN_AUDIT_UNLIMITED:-}" != 1 ]; then
   lt=$(( lt + elapsed * RATE )); [ "$lt" -le "$lcap" ] || lt=$lcap
   bt=$(( bt + elapsed * BYTE_RATE )); [ "$bt" -le "$bcap" ] || bt=$bcap
   if [ "$lt" -lt 1000 ] || [ "$bt" -lt $(( bytes * 1000 )) ]; then
-    echo "$now $lt $bt $((dropped + 1))" > "$STATE/bucket"
+    printf '%s\n' "$now $lt $bt $((dropped + 1))" > "$STATE/bucket.tmp.$$" && mv -f "$STATE/bucket.tmp.$$" "$STATE/bucket"
     exit 0
   fi
-  echo "$now $((lt - 1000)) $((bt - bytes * 1000)) 0" > "$STATE/bucket"
+  printf '%s\n' "$now $((lt - 1000)) $((bt - bytes * 1000)) 0" > "$STATE/bucket.tmp.$$" && mv -f "$STATE/bucket.tmp.$$" "$STATE/bucket"
   exec 9>&-
 fi
 

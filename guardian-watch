@@ -13,6 +13,7 @@
 # guardian-watch --compare <root A> <root B> prints differences between two
 # file trees (for unit tests).
 set -uo pipefail
+umask 077
 
 RAW="${GUARDIAN_DOCKER_SOCK:-/var/run/docker.sock}"
 num() { case "$1" in ''|0|*[!0-9]*) echo "$2" ;; *) echo "$1" ;; esac; }
@@ -50,10 +51,22 @@ compare() {
     | LC_ALL=C sort -u
 }
 
-if [ "${1:-}" = "--compare" ] && [ $# -eq 3 ]; then
-  compare "$2" "$3"
-  exit 0
-fi
+case "${1:-}" in
+  "") ;;
+  --compare)
+    if [ $# -ne 3 ]; then
+      echo "usage: guardian-watch --compare <root-A> <root-B>" >&2
+      exit 64
+    fi
+    compare "$2" "$3"
+    exit 0 ;;
+  -h|--help)
+    awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
+    exit 0 ;;
+  *)
+    echo "usage: guardian-watch [--compare <root-A> <root-B>] [--help]" >&2
+    exit 64 ;;
+esac
 
 api() { curl -sf --max-time 10 --unix-socket "$RAW" "http://docker$1"; }
 say() {
@@ -120,9 +133,9 @@ while :; do
         [ "$diff" = "$before" ] || say "noted - container=$name :: the library cache (etc/ld.so.cache) changed, usually because a package was installed in the container; the audit and guard files themselves are unchanged"
       elif [ "$diff" != "$before" ] || [ $(( now - last )) -ge 3600 ]; then
         say "changed - container=$name :: files the audit log and the guard rely on differ from the image, so both may be off: $first"
-        echo "$now" > "$STATE/$key.said"
+        printf '%s\n' "$now" > "$STATE/$key.said.tmp.$$" && mv -f "$STATE/$key.said.tmp.$$" "$STATE/$key.said"
       fi
-      printf '%s' "$diff" > "$STATE/$key"
+      printf '%s' "$diff" > "$STATE/$key.tmp.$$" && mv -f "$STATE/$key.tmp.$$" "$STATE/$key"
     elif [ -n "$before" ]; then
       say "restored - container=$name :: audit and guard files match the image again"
       rm -f "$STATE/$key" "$STATE/$key.said"

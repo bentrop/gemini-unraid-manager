@@ -22,7 +22,7 @@ With the raw socket, the mount restrictions below are **behavioral guardrails**:
 
 ## Guardian
 
-**`gemini-unraid-manager-guardian`** (`unraid-template-guardian.xml`, or the guardian service in `compose.yaml`) is the same image as `gemini-unraid-manager`, started with `/usr/local/bin/guardian`. It holds the real Docker socket and exposes two Unix sockets in `/var/run/gemini-guardian` on the host (in RAM, recreated on each start, mode `0600`), which only `gemini-unraid-manager` mounts read-only at `/run/guardian`:
+**`gemini-unraid-manager-guardian`** (`templates/gemini-unraid-manager-guardian.xml`, or the guardian service in `compose.yaml`) is the same image as `gemini-unraid-manager`, started with `/usr/local/bin/guardian`. It holds the real Docker socket and exposes three Unix sockets in `/var/run/gemini-guardian` on the host (in RAM, recreated on each start, mode `0600`), which only `gemini-unraid-manager` mounts read-only at `/run/guardian`:
 
 ### `docker.sock`: the filtered Docker API
 
@@ -91,7 +91,7 @@ Antigravity CLI supports four `toolPermission` modes (official schema: `https://
 
 **Allowlist, shell metacharacters, redirects & "Always allow":** Under `request-review`, prefix rules like `command(docker ps)` auto-approve plain variants (`docker ps -a`, `docker ps --filter name=plex`), while `agy` treats braces (`{` / `}`) as shell expansion metacharacters — so Docker Go-template commands such as `docker ps --format '{{.Names}}'` still prompt interactively (and auto-deny in headless `agy -p`). Because `agy` *does* still prefix-match simple file redirections (`>`, `>>`), **`gemini-guard` explicitly forces an approval prompt (`force_ask`) on any output redirection (`>`, `>>`, `&>`, `2>`, `>|`, `<>`, `tee`, `sponge`, `dd of=`) outside `/dev/null` and verified non-symlink `/tmp/` paths**, and generic shell filters (`grep`, `head`, `tail`, `wc`, `sort`, `cut`, `jq`, `cat`, `awk`, `sed`) remain excluded from the shipped allowlist. For filtered container logs without prompts, use `logs <container> --grep <regex> -i`. **Never click "Always allow" on broad prefixes such as `host`, `docker`, `sh`, `bash`, `rm`, or `sudo`** — if you ever do, run `gemini-config allow-list` and `gemini-config remove-allow <number>` (or `gemini-config reset-allow`) to undo it and live-reload Remote Control (`doctor` also flags overly broad rules automatically).
 
-**Auto-updates disabled:** The image sets `AGY_CLI_DISABLE_AUTO_UPDATE=true` so `agy` does not silently overwrite itself inside the container (keeping the image immutable and preventing false `guardian-watch` alerts). Update by pulling a newer container image. Settings and hooks edits keep a bounded ring of up to 3 backups (`.bak`, `.bak.1`, `.bak.2`).
+**Auto-updates disabled & private file permissions:** The image sets `AGY_CLI_DISABLE_AUTO_UPDATE=true` so `agy` does not silently overwrite itself inside the container (keeping the image immutable and preventing false `guardian-watch` alerts). Update by pulling a newer container image. Every script, Console shell, and spawned CLI runs with `umask 077`, settings/hooks edits keep a bounded ring of up to 3 `0600` backups (`.bak`, `.bak.1`, `.bak.2`), startup automatically repairs any loose modes on existing installs, and `doctor` flags any group/world-writable sensitive files.
 
 #### Gemini CLI Policy Engine
 
@@ -101,7 +101,7 @@ When using `AGENT_CLI=gemini`, the CLI starts with `--approval-mode default`, se
 
 `gemini-guard` is a dual-protocol hook registered for both `agy` (`PreToolUse` in `~/.gemini/config/hooks.json`) and `gemini` (`BeforeTool` in `~/.gemini/settings.json`). It inspects the *entire* command string and both lexical and canonicalized (`realpath -m`) file-write target paths before execution, fails closed on unparsable JSON, and fails safe (`force_ask`/`ask`) if a matched tool call omits a recognizable path or command argument.
 
-*(In Antigravity CLI `1.5.27`, the only built-in file-mutating tools are `write_file` and `edit_file` — deletes and moves run through `run_command`. `agy/hooks.json` and `gemini-guard` also match legacy IDE names and future-proof names `delete_file`, `move_file`, `rename_file`, `apply_patch`, and `notebook_edit`.)*
+*(In Antigravity CLI `1.5.28`, the only built-in file-mutating tools are `write_file` and `edit_file` — deletes and moves run through `run_command`. `agy/hooks.json` and `gemini-guard` also match legacy IDE names and future-proof names `delete_file`, `move_file`, `rename_file`, `apply_patch`, and `notebook_edit`.)*
 
 - **Block tier (`decision: "deny"` in `agy`, `exit 2` in `gemini`):**
   - Disk, partition & pool destruction: `mkfs`, `wipefs`, `shred`, `blkdiscard`, `mkswap` on a device, `badblocks -w`, `nvme format`/`sanitize`/`delete-ns`, `hdparm` secure-erase/low-level writes, `sg_format --format`, `sg_sanitize`, `cryptsetup luksFormat`/`luksErase`/`luksKillSlot`/`luksRemoveKey`, writing to block devices (`dd`, `cp`, `tee`, `sponge`, `mv`, `install`, `>` redirection), `sgdisk --zap`/`--clear`/`-o`, `parted mklabel`/`mktable`/`rm`, `sfdisk`/`fdisk`/`gdisk` on a block device unless only listing, `zpool destroy`/`labelclear`, and `zfs destroy -r` on a whole pool.
@@ -112,8 +112,9 @@ When using `AGENT_CLI=gemini`, the CLI starts with `--approval-mode default`, se
     - **Output redirections & file-writing pipes:** any `>`, `>>`, `&>`, `2>`, `>|`, `<>`, `>(...)`, `tee`, `sponge`, or `dd of=` targeting anything outside `/dev/null`, `/dev/stdout`, `/dev/stderr`, or a verified non-symlink `/tmp/` path (including inside `host sh -c`, `bash -c`, and subshells).
     - Downloads piped to a shell (`curl ... | sh`), base64/base32/xxd/od decoded into a shell or file, `eval`, and ANSI-C `$'\x...'` escapes.
     - Ambiguous shell commands touching guardrail files, `~/.gemini` parent directories (`ln`/`mv`/`rm`), or `/etc/*` / `/usr/local/bin/*` globs.
-    - Edits (file tools or shell writes) to credential, SSH, and authentication files (`~/.ssh/*`, `~/.git-credentials`, `~/.gitconfig`, `~/.netrc`, `~/.config/gh/*`, `~/.docker/config.json`).
-    - Edits (file tools or shell writes) to the agent's own instruction, rule, skill, custom-agent, or shell startup files (`GEMINI.md`, `AGENTS.md`, `ENVIRONMENT.md`, `~/.gemini/config/{rules,skills,agents}*`, `.agents/{rules,skills,agents}*`, `/workspace/*RULES*.md`, `/root/.bashrc`/`.profile`, plus `GEMINI_GUARD_PROTECTED_FILES`).
+    - Edits (file tools or shell writes, including write forms of `git config --global/--system/-f`) to credential, SSH, and authentication files (`~/.ssh/*`, `~/.git-credentials`, `~/.gitconfig`, `~/.netrc`, `~/.config/gh/*`, `~/.docker/config.json`). Read forms (`git config --get`, `--list`, `-l`) stay silent.
+    - Archive extractions (`tar -x`, `unzip`, `cpio -i`) into sensitive system, home, or config directories (`/`, `/root`, `~`, `/etc`, `/usr`, `/host/boot`, `~/.gemini`, `~/.ssh`, or `-P`/`--absolute-names`). Listing/testing (`tar -tf`, `unzip -l`) stays silent.
+    - Edits (file tools or shell writes) to the agent's own instruction, rule, skill, custom-agent, or shell startup files (`GEMINI.md`, `AGENTS.md`, `ENVIRONMENT.md`, `~/.gemini/config/{rules,skills,agents}*`, `.agents/{rules,skills,agents}*`, `/workspace/*RULES*.md`, `~/.bashrc`/`.profile`, plus `GEMINI_GUARD_PROTECTED_FILES`).
     - Matched tool calls whose target path or command cannot be extracted.
     - Inline/piped code & package runners (`node -e/-p`, `npx`, `npm install/exec/run`, `python -c`, `perl -e/-i`, `ruby -e`, `php -r`, `lua -e`, `awk system(...)`, piped/heredoc stdin into `python3`/`node`/`perl`/`sh`/`bash`) and executing scripts from `/tmp/` or `/dev/shm/`.
     - Network tools (`curl`, `wget`, `ssh`, `scp`, `rsync` remote, `smbclient`, …).

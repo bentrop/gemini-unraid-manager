@@ -18,7 +18,7 @@ By default, new installs use **two containers from the same image**:
 1. **`gemini-unraid-manager-guardian`** holds the Docker socket and exposes a filtered Docker API + read-only host scan (`host-status`).
 2. **`gemini-unraid-manager`** runs `agy` or `gemini` without ever touching the raw Docker socket.
 
-*(Need `host …` commands or full Docker management? See [Full access instead](../README.md#full-access-instead-no-guardian).)*
+*(Need `host …` commands or full Docker management? See [Switching Guardian ↔ Full Access](../README.md#switching-guardian--full-access-raw-docker-socket).)*
 
 ### Option A: Unraid Compose Manager Plus (recommended)
 
@@ -26,7 +26,7 @@ By default, new installs use **two containers from the same image**:
 2. Name the stack `gemini-unraid-manager` and click **OK**.
 3. Click the gear icon → **Edit Stack** → **Compose File** and paste [`compose.yaml`](../compose.yaml).
 4. Review the settings before saving:
-   - **`AGENT_CLI`**: `agy` (default — supports **Google AI Pro/Ultra** sign-in and automatic **Remote Control**) or `gemini` (`@google/gemini-cli` — for `GEMINI_API_KEY`, Vertex AI, or Enterprise Code Assist).
+   - **`AGENT_CLI`**: `agy` (default — **if you are not sure what to choose, stick with `agy`**; supports **Google AI Pro/Ultra** sign-in and automatic **Remote Control**) or `gemini` (`@google/gemini-cli` — for `GEMINI_API_KEY`, Vertex AI, or Enterprise Code Assist).
    - **`REMOTE_CONTROL` / `REMOTE_CONTROL_NAME`**: `"true"` (default) runs Antigravity's named Remote Control daemon automatically when `AGENT_CLI=agy`, keeping one stable instance name (default: container hostname, e.g. `gemini-unraid-manager`). Set `REMOTE_CONTROL="false"` or `REMOTE_CONTROL_NAME="off"` for Console/SSH only.
    - **Volume paths**: change `/mnt/user/appdata/gemini-unraid-manager/...` if your appdata lives on a specific pool (e.g. `/mnt/cache/appdata/...`). Touching a non-existent path under `/mnt/user` causes Unraid to create a new share.
    - **`TZ` / `GEMINI_LANG`**: set your timezone (e.g. `Europe/Berlin`) and optional language for answers and permission explanations (`de`, `fr`, `es`, …).
@@ -41,7 +41,7 @@ By default, new installs use **two containers from the same image**:
 | Field | What to do |
 |---|---|
 | **Guardian** | Leave `/var/run/gemini-guardian` → `/run/guardian` (read-only). Only swap for `/var/run/docker.sock` if you explicitly want root-equivalent full access. |
-| **Agent CLI** | `agy` (default — Google AI Pro/Ultra + Remote Control) or `gemini` (API key / Vertex AI / Enterprise). |
+| **Agent CLI** | `agy` (default — stick with `agy` if unsure; Google AI Pro/Ultra + Remote Control) or `gemini` (API key / Vertex AI / Enterprise). |
 | **Remote Control** / **Name** | Leave `true` for `https://antigravity.google.com` with one stable name (default: container hostname), or set `false` / `off` to disable. |
 | **Data** and **Workspace** | Default is `/mnt/user/appdata/gemini-unraid-manager/...`. Adjust both if your appdata lives elsewhere (e.g. `/mnt/cache/appdata`). |
 | **Timezone** / **Language** | Your timezone (e.g. `Europe/Berlin`) and optional language for answers & permission explanations. |
@@ -62,7 +62,8 @@ Gemini Unraid Manager is running (CLI: agy).
   Access  : Guardian proxy (/run/guardian/docker.sock)  |  Boot flash: ro
   Audit   : on (Docker logs + guardian/Unraid syslog)
   Login: Antigravity CLI (agy) — open Console to complete Google sign-in once (or set GEMINI_API_KEY).
-  Start   : Sign in once in Console (if needed), then open WebUI / Console and ask a question
+  Next    : 1) Docker tab -> Console -> open the sign-in URL -> paste the code
+            2) Open WebUI (https://antigravity.google.com) or stay in Console
   Tools   : detach with Ctrl-b d, then run 'doctor' or 'gemini-config'
 ------------------------------------------------------------------------
 ```

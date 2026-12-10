@@ -31,6 +31,23 @@
 #       "gemini-guard" and adds "gemini-audit" if missing, without disturbing
 #       other named hooks or user enabled/disabled overrides).
 set -euo pipefail
+umask 077
+
+usage() {
+  cat <<'EOF'
+usage: gemini-settings-merge <defaults.json> <user.json>
+       gemini-settings-merge --agy-settings <defaults.json> <user.json>
+       gemini-settings-merge --agy-ensure-agent-mode <user.json>
+       gemini-settings-merge --agy-add-allow <defaults.json> <user.json>
+       gemini-settings-merge --agy-missing-allow <defaults.json> <user.json>
+       gemini-settings-merge --agy-hooks <defaults.json> <user.json>
+EOF
+}
+
+if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+  usage
+  exit 0
+fi
 
 if [ "${1:-}" = "--agy-settings" ] && [ $# -eq 3 ]; then
   jq -s '
@@ -97,10 +114,15 @@ if [ "${1:-}" = "--agy-hooks" ] && [ $# -eq 3 ]; then
   exit 0
 fi
 
+case "${1:-}" in
+  -*)
+    echo "gemini-settings-merge: unknown option or wrong argument count for '$1'" >&2
+    usage >&2
+    exit 64 ;;
+esac
+
 if [ $# -ne 2 ]; then
-  echo "usage: gemini-settings-merge <defaults.json> <user.json>" >&2
-  echo "       gemini-settings-merge --agy-settings <defaults.json> <user.json>" >&2
-  echo "       gemini-settings-merge --agy-hooks <defaults.json> <user.json>" >&2
+  usage >&2
   exit 64
 fi
 

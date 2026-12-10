@@ -5,7 +5,8 @@
 #   gemini-config doctor                   run the full doctor self-check
 #   gemini-config eval [--strict]          run the read-only prompt-budget eval
 #   gemini-config allow-list               list agy permissions.allow rules (flags risky ones)
-#   gemini-config add-allow                add any missing shipped read-only allow rules to agy
+#   gemini-config add-allow [rule]         add missing shipped read-only allow rules, or add one
+#                                          exact custom rule (e.g. 'command(uptime)'; risky rules refused)
 #   gemini-config remove-allow <#|rule>    remove an allow rule by 1-based number or exact rule string
 #   gemini-config reset-allow              reset agy permissions.allow back to shipped read-only defaults
 #   gemini-config permission [mode]        view or set agy toolPermission
@@ -16,6 +17,7 @@
 #   gemini-config refresh                  re-scan host and refresh GEMINI.md + ENVIRONMENT.md
 #   gemini-config remote-qr                print a scannable QR code for https://antigravity.google.com
 set -euo pipefail
+umask 077
 
 BIN_DIR=$(cd "$(dirname "$0")" && pwd)
 SHARE="${GEMINI_MD_SHARE:-/usr/local/share/gemini-unraid-manager}"
@@ -29,10 +31,24 @@ usage() {
 
 is_dangerous_allow_rule() {
   case "$1" in
-    "command(*)"|"command(host)"|"command(docker)"|"command(sh)"|"command(bash)"|"command(zsh)"|"command(dash)"|"command(rm)"|"command(sudo)"|"command(env)"|"command(python)"|"command(python3)"|"command(node)"|"command(perl)"|"command(curl)"|"command(wget)"|"command(ssh)"|"write_file(*)"|"write_file(/)"|"write_file(/host/boot)"|"write_file(/root)"|"write_file(/root/.gemini)")
+    "command(*)"|"command(host)"|"command(host )"|"command(docker)"|"command(docker )"|"command(sh)"|"command(bash)"|"command(zsh)"|"command(dash)"|"command(rm)"|"command(sudo)"|"command(env)"|"command(python)"|"command(python3)"|"command(node)"|"command(perl)"|"command(ruby)"|"command(php)"|"command(curl)"|"command(wget)"|"command(ssh)"|"command(tar)"|"command(unzip)"|"command(git)"|"command(git config)"|"write_file(*)"|"edit_file(*)"|"delete_file(*)"|"move_file(*)"|"write_file(/)"|"edit_file(/)"|"write_file(/host/boot)"|"edit_file(/host/boot)"|"write_file(/root)"|"edit_file(/root)"|"write_file(/root/.gemini)"|"edit_file(/root/.gemini)"|"write_file(/root/.ssh)"|"edit_file(/root/.ssh)")
       return 0 ;;
   esac
   return 1
+}
+
+is_valid_allow_rule() {
+  local r="$1" inner
+  # Expect tool_name(non-empty-arg) with no trailing/empty whitespace-only arg
+  # and no shell chaining/redirection operators.
+  printf '%s\n' "$r" | grep -Eq '^[A-Za-z][A-Za-z0-9_.-]*\([^()]+\)$' || return 1
+  inner="${r#*(}"
+  inner="${inner%)}"
+  case "$inner" in
+    ""|" "*|*" "|*";"*|*"&&"*|*"||"*|*"|"*|*">"*|*"<"*|*"\`"*|*"\$("*)
+      return 1 ;;
+  esac
+  return 0
 }
 
 lock_settings() {
@@ -51,24 +67,35 @@ unlock_settings() {
 }
 
 ensure_settings_file() {
+  local dir tmp
   if [ ! -f "$AGY_SETTINGS" ]; then
-    mkdir -p "$(dirname "$AGY_SETTINGS")"
+    dir=$(dirname "$AGY_SETTINGS")
+    mkdir -p "$dir"
+    chmod 700 "$dir" 2>/dev/null || true
+    tmp="$AGY_SETTINGS.init.$$"
     if [ -f "$AGY_DEFAULTS" ]; then
-      cp "$AGY_DEFAULTS" "$AGY_SETTINGS"
+      cp "$AGY_DEFAULTS" "$tmp"
     else
-      printf '{}\n' > "$AGY_SETTINGS"
+      printf '{}\n' > "$tmp"
     fi
+    chmod 600 "$tmp" 2>/dev/null || true
+    mv -f "$tmp" "$AGY_SETTINGS"
   fi
 }
 
-# Keep a bounded ring of up to 3 backups (.bak, .bak.1, .bak.2) so users can
-# recover from recent edits without backup files piling up indefinitely.
+# Keep a bounded ring of up to 3 private backups (.bak, .bak.1, .bak.2) so users
+# can recover from recent edits without backup files piling up or becoming loose.
 rotate_backup() {
   local f="$1"
   [ -f "$f" ] || return 0
   [ -f "$f.bak.1" ] && mv -f "$f.bak.1" "$f.bak.2" 2>/dev/null || true
   [ -f "$f.bak" ]   && mv -f "$f.bak"   "$f.bak.1" 2>/dev/null || true
-  cp -f "$f" "$f.bak" 2>/dev/null || true
+  if cp -f "$f" "$f.bak.tmp.$$" 2>/dev/null && [ -s "$f.bak.tmp.$$" ]; then
+    chmod 600 "$f.bak.tmp.$$" 2>/dev/null || true
+    mv -f "$f.bak.tmp.$$" "$f.bak" 2>/dev/null || rm -f "$f.bak.tmp.$$"
+  else
+    rm -f "$f.bak.tmp.$$" 2>/dev/null || true
+  fi
 }
 
 atomic_replace_settings() {
@@ -79,7 +106,8 @@ atomic_replace_settings() {
     return 1
   fi
   rotate_backup "$AGY_SETTINGS"
-  mv "$tmp" "$AGY_SETTINGS"
+  chmod 600 "$tmp" 2>/dev/null || true
+  mv -f "$tmp" "$AGY_SETTINGS"
 }
 
 reload_remote_daemon() {
@@ -94,6 +122,10 @@ reload_remote_daemon() {
 }
 
 cmd_allow_list() {
+  if [ $# -ne 0 ]; then
+    echo "usage: gemini-config allow-list" >&2
+    exit 64
+  fi
   ensure_settings_file
   if ! jq -e 'type == "object"' "$AGY_SETTINGS" >/dev/null 2>&1; then
     echo "Error: $AGY_SETTINGS is not valid JSON. Fix or restore from $AGY_SETTINGS.bak before editing." >&2
@@ -122,6 +154,44 @@ cmd_allow_list() {
 }
 
 cmd_add_allow() {
+  if [ $# -gt 1 ]; then
+    echo "usage: gemini-config add-allow [exact-rule]" >&2
+    echo "Example: gemini-config add-allow            (add missing shipped read-only rules)" >&2
+    echo "         gemini-config add-allow 'command(uptime)'" >&2
+    exit 64
+  fi
+  if [ $# -eq 1 ]; then
+    local rule="$1" tmp
+    if ! is_valid_allow_rule "$rule"; then
+      echo "Invalid allow rule '$rule'. Expected format: tool(argument), e.g. 'command(uptime)' or 'read_file(/appdata/myapp)'." >&2
+      exit 64
+    fi
+    if is_dangerous_allow_rule "$rule"; then
+      echo "Refused overly broad or risky allow rule: $rule" >&2
+      echo "Use a narrower rule (for example 'command(host df)' instead of 'command(host)')." >&2
+      exit 1
+    fi
+    lock_settings
+    ensure_settings_file
+    if ! jq -e 'type == "object"' "$AGY_SETTINGS" >/dev/null 2>&1; then
+      unlock_settings
+      echo "Error: $AGY_SETTINGS is not valid JSON. Fix or restore from $AGY_SETTINGS.bak before editing." >&2
+      exit 1
+    fi
+    if jq -e --arg r "$rule" '((.permissions.allow // []) | index($r)) != null' "$AGY_SETTINGS" >/dev/null 2>&1; then
+      unlock_settings
+      echo "Rule already present in permissions.allow: $rule"
+      return 0
+    fi
+    tmp="$AGY_SETTINGS.tmp.$$"
+    jq --arg r "$rule" '.permissions = (.permissions // {}) | .permissions.allow = ((.permissions.allow // []) + [$r])' "$AGY_SETTINGS" > "$tmp"
+    atomic_replace_settings "$tmp"
+    unlock_settings
+    echo "Added allow rule: $rule (backup: $AGY_SETTINGS.bak)."
+    reload_remote_daemon
+    return 0
+  fi
+
   lock_settings
   ensure_settings_file
   local missing tmp
@@ -141,14 +211,22 @@ cmd_add_allow() {
 }
 
 cmd_remove_allow() {
-  if [ $# -lt 1 ] || [ -z "$1" ]; then
+  if [ $# -ne 1 ] || [ -z "$1" ]; then
     echo "usage: gemini-config remove-allow <number|exact-rule>" >&2
     echo "Run 'gemini-config allow-list' first to see rule numbers." >&2
     exit 64
   fi
+  local target="$1" rule="" tmp="$AGY_SETTINGS.tmp.$$"
+  case "$target" in
+    *[!0-9]*) ;;
+    *)
+      if [ "$target" -lt 1 ]; then
+        echo "Rule numbers are 1-based (got '$target'). Run 'gemini-config allow-list' to see valid numbers." >&2
+        exit 64
+      fi ;;
+  esac
   lock_settings
   ensure_settings_file
-  local target="$1" rule="" tmp="$AGY_SETTINGS.tmp.$$"
   case "$target" in
     *[!0-9]*)
       rule="$target" ;;
@@ -173,6 +251,10 @@ cmd_remove_allow() {
 }
 
 cmd_reset_allow() {
+  if [ $# -ne 0 ]; then
+    echo "usage: gemini-config reset-allow" >&2
+    exit 64
+  fi
   lock_settings
   ensure_settings_file
   local tmp="$AGY_SETTINGS.tmp.$$"
@@ -185,8 +267,12 @@ cmd_reset_allow() {
 }
 
 cmd_permission() {
-  ensure_settings_file
+  if [ $# -gt 1 ]; then
+    echo "usage: gemini-config permission [request-review|proceed-in-sandbox|strict|always-proceed]" >&2
+    exit 64
+  fi
   if [ $# -eq 0 ]; then
+    ensure_settings_file
     local cur
     cur=$(jq -r 'if has("toolPermission") then .toolPermission else "request-review (built-in default)" end' "$AGY_SETTINGS")
     echo "Current agy toolPermission: $cur"
@@ -200,6 +286,7 @@ cmd_permission() {
       exit 64 ;;
   esac
   lock_settings
+  ensure_settings_file
   jq --arg m "$mode" '.toolPermission = $m' "$AGY_SETTINGS" > "$tmp"
   atomic_replace_settings "$tmp"
   unlock_settings
@@ -211,8 +298,12 @@ cmd_permission() {
 }
 
 cmd_agent_mode() {
-  ensure_settings_file
+  if [ $# -gt 1 ]; then
+    echo "usage: gemini-config agent-mode [default|accept-edits|plan]" >&2
+    exit 64
+  fi
   if [ $# -eq 0 ]; then
+    ensure_settings_file
     local cur
     cur=$(jq -r 'if has("agentMode") then (if .agentMode == "" then "default (\"\")" else .agentMode end) else "unset (auto where available)" end' "$AGY_SETTINGS")
     echo "Current agy agentMode: $cur"
@@ -233,6 +324,7 @@ cmd_agent_mode() {
       exit 64 ;;
   esac
   lock_settings
+  ensure_settings_file
   jq --arg m "$raw" '.agentMode = $m' "$AGY_SETTINGS" > "$tmp"
   atomic_replace_settings "$tmp"
   unlock_settings
@@ -311,10 +403,21 @@ case "${1:-}" in
   reset-allow)   shift; cmd_reset_allow "$@" ;;
   permission)    shift; cmd_permission "$@" ;;
   agent-mode)    shift; cmd_agent_mode "$@" ;;
-  reload-remote) reload_remote_daemon ;;
-  refresh)       exec "$BIN_DIR/generate-gemini-md.sh" ;;
-  remote-qr)     cmd_remote_qr ;;
-  -h|--help)     usage ;;
+  reload-remote)
+    shift
+    [ $# -eq 0 ] || { echo "usage: gemini-config reload-remote" >&2; exit 64; }
+    reload_remote_daemon ;;
+  refresh)
+    shift
+    exec "$BIN_DIR/generate-gemini-md.sh" "$@" ;;
+  remote-qr)
+    shift
+    [ $# -eq 0 ] || { echo "usage: gemini-config remote-qr" >&2; exit 64; }
+    cmd_remote_qr ;;
+  -h|--help)
+    shift
+    [ $# -eq 0 ] || { echo "usage: gemini-config [--help]" >&2; exit 64; }
+    usage ;;
   *)
     echo "Unknown subcommand: $1" >&2
     usage >&2

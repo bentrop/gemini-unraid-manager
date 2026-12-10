@@ -1,5 +1,105 @@
 #!/bin/bash
 set -euo pipefail
+umask 077
+
+HOME_DIR="${ENTRYPOINT_HOME:-/root}"
+
+# Keep a bounded ring of up to 3 private backups (.bak, .bak.1, .bak.2) so
+# settings and hooks backups survive multiple updates without piling up or
+# inheriting loose permissions.
+rotate_backup() {
+  local f="$1"
+  [ -f "$f" ] || return 0
+  [ -f "$f.bak.1" ] && mv -f "$f.bak.1" "$f.bak.2" 2>/dev/null || true
+  [ -f "$f.bak" ]   && mv -f "$f.bak"   "$f.bak.1" 2>/dev/null || true
+  if cp -f "$f" "$f.bak.tmp.$$" 2>/dev/null && [ -s "$f.bak.tmp.$$" ]; then
+    chmod 600 "$f.bak.tmp.$$" 2>/dev/null || true
+    mv -f "$f.bak.tmp.$$" "$f.bak" 2>/dev/null || rm -f "$f.bak.tmp.$$"
+  else
+    rm -f "$f.bak.tmp.$$" 2>/dev/null || true
+  fi
+}
+
+atomic_copy() {
+  local src="$1" dst="$2" mode="${3:-600}" tmp="${2}.tmp.$$"
+  if cp "$src" "$tmp" 2>/dev/null && [ -s "$tmp" ]; then
+    chmod "$mode" "$tmp" 2>/dev/null || true
+    mv -f "$tmp" "$dst"
+    return 0
+  fi
+  rm -f "$tmp" 2>/dev/null || true
+  return 1
+}
+
+atomic_write_line() {
+  local text="$1" dst="$2" tmp="${2}.tmp.$$"
+  if printf '%s\n' "$text" > "$tmp" 2>/dev/null && [ -s "$tmp" ]; then
+    chmod 600 "$tmp" 2>/dev/null || true
+    mv -f "$tmp" "$dst"
+    return 0
+  fi
+  rm -f "$tmp" 2>/dev/null || true
+  return 1
+}
+
+# Tighten sensitive config, policy, hook, and credential files/dirs on every
+# start so existing installs (which may have 0666 files from earlier builds or
+# `docker exec` under umask 0000) are repaired automatically.
+repair_permissions() {
+  local h="$1" repaired=0 d f
+  for d in "$h/.gemini" "$h/.gemini/antigravity-cli" "$h/.gemini/config" "$h/.gemini/policies" "$h/.ssh" "$h/.config/gh" "$h/.docker"; do
+    if [ -d "$d" ] && [ ! -L "$d" ]; then
+      if [ -n "$(find "$d" -maxdepth 0 -perm /077 2>/dev/null)" ]; then
+        chmod 700 "$d" 2>/dev/null && repaired=$((repaired + 1)) || true
+      fi
+    fi
+  done
+
+  if [ -d "$h/.gemini" ]; then
+    while IFS= read -r -d '' f; do
+      chmod 600 "$f" 2>/dev/null && repaired=$((repaired + 1)) || true
+    done < <(find "$h/.gemini" -maxdepth 3 -type f -perm /077 \( \
+      -name 'settings.json*' -o -name 'hooks.json*' -o -name 'oauth*' \
+      -o -name '*auth*' -o -name '*cred*' -o -name '*token*' \
+      -o -path "$h/.gemini/policies/*" \
+    \) -print0 2>/dev/null)
+  fi
+
+  if [ -d "$h/.ssh" ]; then
+    while IFS= read -r -d '' f; do
+      case "$f" in
+        *.pub)
+          if [ -n "$(find "$f" -maxdepth 0 -perm /022 2>/dev/null)" ]; then
+            chmod 644 "$f" 2>/dev/null && repaired=$((repaired + 1)) || true
+          fi ;;
+        *)
+          if [ -n "$(find "$f" -maxdepth 0 -perm /077 2>/dev/null)" ]; then
+            chmod 600 "$f" 2>/dev/null && repaired=$((repaired + 1)) || true
+          fi ;;
+      esac
+    done < <(find "$h/.ssh" -maxdepth 2 -type f -print0 2>/dev/null)
+  fi
+
+  for f in "$h/.git-credentials" "$h/.gitconfig" "$h/.netrc" "$h/.docker/config.json"; do
+    if [ -f "$f" ] && [ ! -L "$f" ] && [ -n "$(find "$f" -maxdepth 0 -perm /077 2>/dev/null)" ]; then
+      chmod 600 "$f" 2>/dev/null && repaired=$((repaired + 1)) || true
+    fi
+  done
+  if [ -d "$h/.config/gh" ]; then
+    while IFS= read -r -d '' f; do
+      chmod 600 "$f" 2>/dev/null && repaired=$((repaired + 1)) || true
+    done < <(find "$h/.config/gh" -maxdepth 2 -type f -perm /077 -print0 2>/dev/null)
+  fi
+
+  if [ "$repaired" -gt 0 ]; then
+    echo "Permissions: tightened $repaired sensitive file(s)/dir(s) under $h to 0600/0700."
+  fi
+}
+
+if [ "${ENTRYPOINT_REPAIR_ONLY:-0}" = "1" ]; then
+  repair_permissions "$HOME_DIR"
+  exit 0
+fi
 
 SESSION="${TMUX_SESSION:-main}"
 CONTINUE="${CONTINUE:-true}"
@@ -30,12 +130,12 @@ esac
 # ── Seed dotfiles into the persisted home on first run ───────────────────────
 SHARE=/usr/local/share/gemini-unraid-manager
 if [ ! -f /root/.tmux.conf ]; then
-  cp "$SHARE/tmux.conf" /root/.tmux.conf
+  atomic_copy "$SHARE/tmux.conf" /root/.tmux.conf 600 || cp "$SHARE/tmux.conf" /root/.tmux.conf
 elif grep -qx 'set -g status off' /root/.tmux.conf \
      && grep -qx '# Terminal passthrough and extended key support' /root/.tmux.conf \
      && [ "$(wc -l < /root/.tmux.conf)" -le 13 ]; then
   # Upgrade unmodified legacy stock tmux.conf to include the subtle hint bar.
-  cp "$SHARE/tmux.conf" /root/.tmux.conf
+  atomic_copy "$SHARE/tmux.conf" /root/.tmux.conf 600 || cp "$SHARE/tmux.conf" /root/.tmux.conf
 fi
 
 # Seed configs for BOTH CLIs so switching AGENT_CLI (or running the other CLI
@@ -54,16 +154,6 @@ if [ -d "$SHARE/skills" ]; then
   done
 fi
 
-# Keep a bounded ring of up to 3 backups (.bak, .bak.1, .bak.2) so settings
-# and hooks backups survive multiple updates without piling up endlessly.
-rotate_backup() {
-  local f="$1"
-  [ -f "$f" ] || return 0
-  [ -f "$f.bak.1" ] && mv -f "$f.bak.1" "$f.bak.2" 2>/dev/null || true
-  [ -f "$f.bak" ]   && mv -f "$f.bak"   "$f.bak.1" 2>/dev/null || true
-  cp -f "$f" "$f.bak" 2>/dev/null || true
-}
-
 # 1. Gemini CLI settings (~/.gemini/settings.json)
 SETTINGS_DEFAULT="$SHARE/settings.json"
 SETTINGS=/root/.gemini/settings.json
@@ -72,13 +162,15 @@ SETTINGS_VERSION=3   # bump whenever settings.json gains keys existing installs 
 stamp=$(cat "$SETTINGS_STAMP" 2>/dev/null || true)
 case "$stamp" in ''|*[!0-9]*) stamp=0 ;; esac
 if [ ! -f "$SETTINGS" ]; then
-  cp "$SETTINGS_DEFAULT" "$SETTINGS"
-  echo "$SETTINGS_VERSION" > "$SETTINGS_STAMP"
+  atomic_copy "$SETTINGS_DEFAULT" "$SETTINGS" 600
+  atomic_write_line "$SETTINGS_VERSION" "$SETTINGS_STAMP"
 elif [ "$stamp" -lt "$SETTINGS_VERSION" ]; then
-  if gemini-settings-merge "$SETTINGS_DEFAULT" "$SETTINGS" > "$SETTINGS.merged" 2>/dev/null && [ -s "$SETTINGS.merged" ]; then
+  if gemini-settings-merge "$SETTINGS_DEFAULT" "$SETTINGS" > "$SETTINGS.merged" 2>/dev/null \
+     && [ -s "$SETTINGS.merged" ] && jq -e 'type == "object"' "$SETTINGS.merged" >/dev/null 2>&1; then
     rotate_backup "$SETTINGS"
-    mv "$SETTINGS.merged" "$SETTINGS"
-    echo "$SETTINGS_VERSION" > "$SETTINGS_STAMP"
+    chmod 600 "$SETTINGS.merged" 2>/dev/null || true
+    mv -f "$SETTINGS.merged" "$SETTINGS"
+    atomic_write_line "$SETTINGS_VERSION" "$SETTINGS_STAMP"
     echo "settings.json: merged in the shipped defaults (guard & audit hooks, approval mode) underneath your settings (backup: settings.json.bak)."
   else
     rm -f "$SETTINGS.merged"
@@ -93,12 +185,12 @@ fi
 POLICY_SEC_DEFAULT="$SHARE/policies/unraid-manager-security.toml"
 POLICY_SEC_DEST=/root/.gemini/policies/unraid-manager-security.toml
 if [ -f "$POLICY_SEC_DEFAULT" ]; then
-  cp "$POLICY_SEC_DEFAULT" "$POLICY_SEC_DEST"
+  atomic_copy "$POLICY_SEC_DEFAULT" "$POLICY_SEC_DEST" 600
 fi
 POLICY_ALLOW_DEFAULT="$SHARE/policies/unraid-manager-allow.toml"
 POLICY_ALLOW_DEST=/root/.gemini/policies/unraid-manager-allow.toml
 if [ ! -f "$POLICY_ALLOW_DEST" ] && [ -f "$POLICY_ALLOW_DEFAULT" ]; then
-  cp "$POLICY_ALLOW_DEFAULT" "$POLICY_ALLOW_DEST"
+  atomic_copy "$POLICY_ALLOW_DEFAULT" "$POLICY_ALLOW_DEST" 600
 fi
 # Clean up legacy single-file policy from earlier builds to avoid duplicate rules.
 rm -f /root/.gemini/policies/unraid-manager.toml
@@ -111,25 +203,28 @@ AGY_SETTINGS_VERSION=7
 agy_stamp=$(cat "$AGY_STAMP" 2>/dev/null || true)
 case "$agy_stamp" in ''|*[!0-9]*) agy_stamp=0 ;; esac
 if [ ! -f "$AGY_SETTINGS" ]; then
-  cp "$AGY_SETTINGS_DEFAULT" "$AGY_SETTINGS"
-  echo "$AGY_SETTINGS_VERSION" > "$AGY_STAMP"
+  atomic_copy "$AGY_SETTINGS_DEFAULT" "$AGY_SETTINGS" 600
+  atomic_write_line "$AGY_SETTINGS_VERSION" "$AGY_STAMP"
 elif [ "$agy_stamp" -lt "$AGY_SETTINGS_VERSION" ]; then
-  if gemini-settings-merge --agy-settings "$AGY_SETTINGS_DEFAULT" "$AGY_SETTINGS" > "$AGY_SETTINGS.merged" 2>/dev/null && [ -s "$AGY_SETTINGS.merged" ]; then
+  if gemini-settings-merge --agy-settings "$AGY_SETTINGS_DEFAULT" "$AGY_SETTINGS" > "$AGY_SETTINGS.merged" 2>/dev/null \
+     && [ -s "$AGY_SETTINGS.merged" ] && jq -e 'type == "object"' "$AGY_SETTINGS.merged" >/dev/null 2>&1; then
     agent_mode_migrated=false
     # One-time migration (v5): agy >= 1.5.7 defaults absent agentMode to "auto"
     # (which enables the Linux user-namespace terminal sandbox and fails inside
     # default Docker seccomp). Set explicit "" (default mode) when absent.
     if [ "$agy_stamp" -lt 5 ] && ! jq -e 'has("agentMode")' "$AGY_SETTINGS.merged" >/dev/null 2>&1; then
-      if gemini-settings-merge --agy-ensure-agent-mode "$AGY_SETTINGS.merged" > "$AGY_SETTINGS.merged2" 2>/dev/null && [ -s "$AGY_SETTINGS.merged2" ]; then
-        mv "$AGY_SETTINGS.merged2" "$AGY_SETTINGS.merged"
+      if gemini-settings-merge --agy-ensure-agent-mode "$AGY_SETTINGS.merged" > "$AGY_SETTINGS.merged2" 2>/dev/null \
+         && [ -s "$AGY_SETTINGS.merged2" ] && jq -e 'type == "object"' "$AGY_SETTINGS.merged2" >/dev/null 2>&1; then
+        mv -f "$AGY_SETTINGS.merged2" "$AGY_SETTINGS.merged"
         agent_mode_migrated=true
       else
         rm -f "$AGY_SETTINGS.merged2"
       fi
     fi
     rotate_backup "$AGY_SETTINGS"
-    mv "$AGY_SETTINGS.merged" "$AGY_SETTINGS"
-    echo "$AGY_SETTINGS_VERSION" > "$AGY_STAMP"
+    chmod 600 "$AGY_SETTINGS.merged" 2>/dev/null || true
+    mv -f "$AGY_SETTINGS.merged" "$AGY_SETTINGS"
+    atomic_write_line "$AGY_SETTINGS_VERSION" "$AGY_STAMP"
     echo "antigravity-cli/settings.json: merged in shipped defaults (deny list, schema) underneath your settings (backup: settings.json.bak)."
     if [ "$agent_mode_migrated" = true ]; then
       echo "antigravity-cli/settings.json: migrated agentMode to \"\" (default mode) so commands run unsandboxed inside Docker."
@@ -147,9 +242,11 @@ fi
 if [ "${AGY_ADD_SHIPPED_ALLOW:-false}" = "true" ] && [ -f "$AGY_SETTINGS" ]; then
   missing=$(gemini-settings-merge --agy-missing-allow "$AGY_SETTINGS_DEFAULT" "$AGY_SETTINGS" 2>/dev/null | tr '\n' ' ')
   if [ -n "$missing" ]; then
-    if gemini-settings-merge --agy-add-allow "$AGY_SETTINGS_DEFAULT" "$AGY_SETTINGS" > "$AGY_SETTINGS.merged" 2>/dev/null && [ -s "$AGY_SETTINGS.merged" ]; then
+    if gemini-settings-merge --agy-add-allow "$AGY_SETTINGS_DEFAULT" "$AGY_SETTINGS" > "$AGY_SETTINGS.merged" 2>/dev/null \
+       && [ -s "$AGY_SETTINGS.merged" ] && jq -e 'type == "object"' "$AGY_SETTINGS.merged" >/dev/null 2>&1; then
       rotate_backup "$AGY_SETTINGS"
-      mv "$AGY_SETTINGS.merged" "$AGY_SETTINGS"
+      chmod 600 "$AGY_SETTINGS.merged" 2>/dev/null || true
+      mv -f "$AGY_SETTINGS.merged" "$AGY_SETTINGS"
       echo "antigravity-cli/settings.json: added shipped read-only allow entries (AGY_ADD_SHIPPED_ALLOW=true): $missing"
     else
       rm -f "$AGY_SETTINGS.merged"
@@ -161,12 +258,14 @@ fi
 AGY_HOOKS_DEFAULT="$SHARE/agy/hooks.json"
 AGY_HOOKS=/root/.gemini/config/hooks.json
 if [ ! -f "$AGY_HOOKS" ]; then
-  cp "$AGY_HOOKS_DEFAULT" "$AGY_HOOKS"
+  atomic_copy "$AGY_HOOKS_DEFAULT" "$AGY_HOOKS" 600
 else
-  if gemini-settings-merge --agy-hooks "$AGY_HOOKS_DEFAULT" "$AGY_HOOKS" > "$AGY_HOOKS.merged" 2>/dev/null && [ -s "$AGY_HOOKS.merged" ]; then
+  if gemini-settings-merge --agy-hooks "$AGY_HOOKS_DEFAULT" "$AGY_HOOKS" > "$AGY_HOOKS.merged" 2>/dev/null \
+     && [ -s "$AGY_HOOKS.merged" ] && jq -e 'type == "object"' "$AGY_HOOKS.merged" >/dev/null 2>&1; then
     if ! cmp -s "$AGY_HOOKS" "$AGY_HOOKS.merged"; then
       rotate_backup "$AGY_HOOKS"
-      mv "$AGY_HOOKS.merged" "$AGY_HOOKS"
+      chmod 600 "$AGY_HOOKS.merged" 2>/dev/null || true
+      mv -f "$AGY_HOOKS.merged" "$AGY_HOOKS"
       echo "config/hooks.json: updated gemini-guard / gemini-audit hooks (backup: hooks.json.bak)."
     else
       rm -f "$AGY_HOOKS.merged"
@@ -177,13 +276,8 @@ else
   fi
 fi
 
-# Fix SSH key permissions (bind-mount may loosen them)
-if [ -d /root/.ssh ]; then
-  chmod 700 /root/.ssh 2>/dev/null || true
-  find /root/.ssh -type f -name 'id_*' ! -name '*.pub' -exec chmod 600 {} + 2>/dev/null || true
-  chmod 644 /root/.ssh/*.pub 2>/dev/null || true
-  chmod 600 /root/.ssh/config /root/.ssh/known_hosts 2>/dev/null || true
-fi
+# 5. Repair permissions on existing installs (0600 files, 0700 dirs, 0644 *.pub)
+repair_permissions /root
 
 # ── Docker access ────────────────────────────────────────────────────────────
 # New installs mount the guardian's directory, not the raw socket. Mounting it
@@ -219,7 +313,7 @@ case "$DOCKER_MODE" in
       echo "Warning: DOCKER_HOST was set ($HOST_WAS), but with the raw socket mounted the guardian is no boundary; using the raw socket. Remove the variable from the template."
     fi
     ;;
-  *) echo "Warning: no Docker access. Is the gemini-unraid-manager-guardian container running?" ;;
+  *) echo "Warning: no Docker access yet. Install and start 'gemini-unraid-manager-guardian' first (above this container in the Docker tab) — this container will connect automatically once it is up, or mount /var/run/docker.sock for raw-socket mode." ;;
 esac
 
 # ── Audit log switch (template: Audit Log, default true) ─────────────────────
@@ -349,8 +443,15 @@ fi
 echo "  Console : Unraid Docker tab -> Console  (or: docker exec -it $(hostname) bash)"
 echo "  Access  : $DOCKER_LABEL  |  Boot flash: $BOOT_MODE_LABEL"
 echo "  Audit   : $AUDIT_LABEL"
-gemini-login --status 2>/dev/null | sed 's/^/  /' || true
-echo "  Start   : Sign in once in Console (if needed), then open WebUI / Console and ask a question"
+LOGIN_SUMMARY=$(gemini-login --status 2>/dev/null || true)
+[ -n "$LOGIN_SUMMARY" ] && printf '%s\n' "$LOGIN_SUMMARY" | sed 's/^/  /'
+case "$LOGIN_SUMMARY" in
+  *"complete Google sign-in"*|*"not logged in"*|*"EXPIRED"*|*"revoked"*)
+    echo "  Next    : 1) Docker tab -> Console -> open the sign-in URL -> paste the code"
+    echo "            2) Open WebUI (https://antigravity.google.com) or stay in Console" ;;
+  *)
+    echo "  Ready   : Open WebUI (https://antigravity.google.com) or Docker tab -> Console" ;;
+esac
 echo "  Tools   : detach with Ctrl-b d, then run 'doctor' or 'gemini-config'"
 echo "------------------------------------------------------------------------"
 

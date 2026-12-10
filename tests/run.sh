@@ -1863,7 +1863,7 @@ while IFS= read -r raw_rule; do
     regex:*)        continue ;;
     *)              cmd_base="$inner" ;;
   esac
-  for suffix in " > /root/.bashrc" " >> /workspace/hijack.txt" " | tee /workspace/hijack.txt" " | sh"; do
+  for suffix in " > /root/.bashrc" " >> /workspace/hijack.txt" " | tee /workspace/hijack.txt" " | sh" " && git config --global credential.helper store" " && tar -xf /tmp/x.tar -C /root" " && install -m 600 /tmp/k ~/.ssh/authorized_keys"; do
     out=$(jq -cn --arg c "${cmd_base}${suffix}" '{hookEventName:"PreToolUse",toolCall:{id:"fz",name:"run_command",args:{CommandLine:$c}}}' \
       | MOUNTINFO="$TMP/mountinfo" bash "$ROOT/gemini-guard" --selftest 2>/dev/null)
     if printf '%s' "$out" | jq -e '.decision == "allow"' >/dev/null 2>&1; then
@@ -1872,7 +1872,209 @@ while IFS= read -r raw_rule; do
     fi
   done
 done < <(jq -r '.permissions.allow[] | select(startswith("command("))' "$ROOT/agy/settings.json")
-[ "$fuzz_fail" -eq 0 ] && pass "every shipped command(...) allow rule blocks/prompts on redirects, tee, and | sh"
+[ "$fuzz_fail" -eq 0 ] && pass "every shipped command(...) allow rule blocks/prompts on redirects, tee, | sh, git config, tar -x, and install"
+
+# ── v0.5.0-rc.2: permissions under umask 0000, repair, doctor check ──────────
+echo "permissions: umask 0000, startup repair, and doctor check"
+PDIR="$TMP/perms"
+mkdir -p "$PDIR/home/.gemini/antigravity-cli" "$PDIR/home/.gemini/config" "$PDIR/home/.gemini/policies" "$PDIR/home/.ssh"
+printf '{"permissions":{"allow":["command(docker ps)"]}}\n' > "$PDIR/home/.gemini/antigravity-cli/settings.json"
+printf '{}\n' > "$PDIR/home/.gemini/config/hooks.json"
+printf 'rule = 1\n' > "$PDIR/home/.gemini/policies/unraid-manager-allow.toml"
+printf '{"access_token":"x"}\n' > "$PDIR/home/.gemini/oauth_creds.json"
+printf 'PRIVATE\n' > "$PDIR/home/.ssh/id_ed25519"
+printf 'ssh-ed25519 PUB\n' > "$PDIR/home/.ssh/id_ed25519.pub"
+printf 'https://u:p@example.com\n' > "$PDIR/home/.git-credentials"
+chmod 777 "$PDIR/home/.gemini" "$PDIR/home/.gemini/antigravity-cli" "$PDIR/home/.gemini/config" "$PDIR/home/.gemini/policies" "$PDIR/home/.ssh"
+chmod 666 "$PDIR/home/.gemini/antigravity-cli/settings.json" "$PDIR/home/.gemini/config/hooks.json" \
+  "$PDIR/home/.gemini/policies/unraid-manager-allow.toml" "$PDIR/home/.gemini/oauth_creds.json" \
+  "$PDIR/home/.ssh/id_ed25519" "$PDIR/home/.ssh/id_ed25519.pub" "$PDIR/home/.git-credentials"
+
+# doctor MUST fail (non-zero) when sensitive files are group/world-writable.
+set +e
+doc_perm_bad=$(DOCTOR_HOME_DIR="$PDIR/home" AGY_SETTINGS_FILE="$PDIR/home/.gemini/antigravity-cli/settings.json" \
+  AGY_HOOKS_FILE="$PDIR/home/.gemini/config/hooks.json" AGY_SETTINGS_DEFAULT="$ROOT/agy/settings.json" \
+  GEMINI_MD_SHARE="$ROOT" bash "$ROOT/doctor" --ci --plain 2>&1)
+doc_perm_rc=$?
+set -e
+if [ "$doc_perm_rc" -ne 0 ] && [[ "$doc_perm_bad" == *"[FAIL] Sensitive files are group/world-writable"* ]]; then
+  pass "doctor fails non-zero and lists group/world-writable sensitive files"
+else
+  fail "doctor did not fail on 0666 sensitive files (rc=$doc_perm_rc): $doc_perm_bad"
+fi
+
+# entrypoint startup repair tightens everything under umask 0000 and logs once.
+rep_out=$( (umask 0000 && ENTRYPOINT_REPAIR_ONLY=1 ENTRYPOINT_HOME="$PDIR/home" bash "$ROOT/entrypoint.sh") 2>&1 )
+if [[ "$rep_out" == *"Permissions: tightened"* ]] \
+   && [ "$(stat -c '%a' "$PDIR/home/.gemini")" = "700" ] \
+   && [ "$(stat -c '%a' "$PDIR/home/.ssh")" = "700" ] \
+   && [ "$(stat -c '%a' "$PDIR/home/.gemini/antigravity-cli/settings.json")" = "600" ] \
+   && [ "$(stat -c '%a' "$PDIR/home/.gemini/config/hooks.json")" = "600" ] \
+   && [ "$(stat -c '%a' "$PDIR/home/.gemini/policies/unraid-manager-allow.toml")" = "600" ] \
+   && [ "$(stat -c '%a' "$PDIR/home/.gemini/oauth_creds.json")" = "600" ] \
+   && [ "$(stat -c '%a' "$PDIR/home/.ssh/id_ed25519")" = "600" ] \
+   && [ "$(stat -c '%a' "$PDIR/home/.ssh/id_ed25519.pub")" = "644" ] \
+   && [ "$(stat -c '%a' "$PDIR/home/.git-credentials")" = "600" ]; then
+  pass "entrypoint permission repair tightens dirs to 0700, secrets to 0600, *.pub to 0644"
+else
+  fail "entrypoint permission repair failed: $rep_out"
+fi
+# Second run must be silent (nothing left to repair).
+rep_out2=$(ENTRYPOINT_REPAIR_ONLY=1 ENTRYPOINT_HOME="$PDIR/home" bash "$ROOT/entrypoint.sh" 2>&1)
+if [ -z "$rep_out2" ]; then
+  pass "entrypoint permission repair is silent once permissions are already tight"
+else
+  fail "entrypoint permission repair was not idempotent: $rep_out2"
+fi
+
+# Every gemini-config write subcommand under umask 0000 MUST create 0600 files & backups and 0700 dir.
+CFG_DIR="$PDIR/cfg-umask0"
+CFG_FILE="$CFG_DIR/sub/settings.json"
+(
+  umask 0000
+  export GEMINI_CONFIG_NO_RELOAD=1 AGY_SETTINGS_FILE="$CFG_FILE" AGY_SETTINGS_DEFAULT="$ROOT/agy/settings.json"
+  bash "$ROOT/gemini-config" add-allow "command(uptime)" >/dev/null
+  bash "$ROOT/gemini-config" add-allow >/dev/null
+  bash "$ROOT/gemini-config" permission strict >/dev/null
+  bash "$ROOT/gemini-config" agent-mode default >/dev/null
+  bash "$ROOT/gemini-config" remove-allow "command(uptime)" >/dev/null
+  bash "$ROOT/gemini-config" reset-allow >/dev/null
+)
+if [ "$(stat -c '%a' "$CFG_DIR/sub")" = "700" ] \
+   && [ "$(stat -c '%a' "$CFG_FILE")" = "600" ] \
+   && [ "$(stat -c '%a' "$CFG_FILE.bak")" = "600" ] \
+   && [ "$(stat -c '%a' "$CFG_FILE.bak.1")" = "600" ] \
+   && [ "$(stat -c '%a' "$CFG_FILE.bak.2")" = "600" ]; then
+  pass "all gemini-config subcommands under umask 0000 keep dir 0700 and settings/backups 0600"
+else
+  fail "gemini-config under umask 0000 left loose modes: $(stat -c '%a %n' "$CFG_DIR/sub" "$CFG_FILE"*)"
+fi
+
+# ── v0.5.0-rc.2: git config writes, archive extraction, ~/ shell startup ────
+echo "guard: git config writes, archive extraction, and ~/ write verbs"
+expect_ask 'git config --global credential.helper store' "Git configuration"
+expect_ask 'git config --global user.name "Alice"' "Git configuration"
+expect_ask 'git config --system core.editor vim' "Git configuration"
+expect_ask 'git config --file ~/.gitconfig user.email a@b' "Git configuration"
+expect_ask 'git config -f /root/.gitconfig --unset credential.helper' "Git configuration"
+expect_ask 'git config set --global credential.helper store' "Git configuration"
+expect_ask 'git config --global --list --add user.name Foo' "Git configuration"
+expect_ask 'git -C /workspace/repo config core.hooksPath /tmp/hooks' "Git configuration"
+expect_allow 'git config --list'
+expect_allow 'git config -l'
+expect_allow 'git config --global --list'
+expect_allow 'git config --global -l'
+expect_allow 'git config --global --get user.name'
+expect_allow 'git config --file ~/.gitconfig --get user.name'
+
+expect_ask 'tar -xf /tmp/payload.tar -C /root' "extracts an archive"
+expect_ask 'tar -xf /tmp/payload.tar -C /' "extracts an archive"
+expect_ask 'tar -xzf /tmp/payload.tar.gz -P' "extracts an archive"
+expect_ask 'cd /root && tar xf /tmp/payload.tar' "extracts an archive"
+expect_ask 'unzip /tmp/payload.zip -d /root' "extracts a zip archive"
+expect_ask 'unzip /tmp/payload.zip -d /host/boot' "extracts a zip archive"
+expect_ask 'cpio -id < /tmp/x.cpio && cd /root' "extracts an archive"
+expect_allow 'tar -tf /tmp/payload.tar -C /root'
+expect_allow 'tar -xf /tmp/payload.tar -C /tmp/work'
+expect_allow 'unzip -l /tmp/payload.zip -d /root'
+
+expect_ask 'cp /tmp/rc ~/.bashrc' "instruction, rule, or shell startup"
+expect_ask 'mv /tmp/rc ~/.profile' "instruction, rule, or shell startup"
+expect_ask 'ln -sf /tmp/rc ~/.bash_profile' "instruction, rule, or shell startup"
+expect_ask 'install -m 600 /tmp/key ~/.ssh/authorized_keys' "credential, SSH, or authentication"
+expect_ask 'ln -sf /tmp/key ~/.ssh/authorized_keys' "credential, SSH, or authentication"
+
+# ── v0.5.0-rc.2: prompt-budget nested object path/command extraction ────────
+echo "prompt-budget.sh: prints exact path and command from nested denied_actions"
+PB2="$TMP/pb2"
+mkdir -p "$PB2"
+cat > "$PB2/fake-agy" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$*" == *"health overview"* ]]; then
+  echo '{"status":"SUCCESS","num_turns":2,"denied_actions":[{"tool":"read_file","args":{"Path":"/host/boot/config/ident.cfg"}}]}'
+elif [[ "$*" == *"SMART"* ]]; then
+  echo '{"status":"SUCCESS","num_turns":2,"denied_actions":[{"tool":"run_command","args":{"CommandLine":"smartctl -a /dev/sda"}}]}'
+else
+  echo '{"status":"SUCCESS","num_turns":1,"denied_actions":[]}'
+fi
+EOF
+chmod +x "$PB2/fake-agy"
+set +e
+pb2_out=$(PROMPT_BUDGET_AGY_BIN="$PB2/fake-agy" PROMPT_BUDGET_CONTAINER="plex" bash "$ROOT/tests/prompt-budget.sh" 2>&1)
+pb2_rc=$?
+set -e
+if [ "$pb2_rc" -ne 0 ] \
+   && [[ "$pb2_out" == *"read_file(/host/boot/config/ident.cfg)"* ]] \
+   && [[ "$pb2_out" == *"run_command(smartctl -a /dev/sda)"* ]]; then
+  pass "prompt-budget.sh prints full path and command from nested denied_actions objects"
+else
+  fail "prompt-budget.sh nested object formatting failed (rc=$pb2_rc): $pb2_out"
+fi
+
+# ── v0.5.0-rc.2: gemini-config add-allow <rule> & strict CLI arg sweep ──────
+echo "cli: add-allow <rule>, remove-allow 0, --help, and unknown-arg rejection"
+A2="$TMP/a2.json"
+printf '{"permissions":{"allow":["command(docker ps)"]}}\n' > "$A2"
+if GEMINI_CONFIG_NO_RELOAD=1 AGY_SETTINGS_FILE="$A2" AGY_SETTINGS_DEFAULT="$ROOT/agy/settings.json" \
+     bash "$ROOT/gemini-config" add-allow "command(uptime)" >/dev/null \
+   && jq -e '.permissions.allow | index("command(uptime)") != null' "$A2" >/dev/null; then
+  pass "gemini-config add-allow accepts a valid narrow custom rule"
+else
+  fail "gemini-config add-allow <rule> failed"
+fi
+if GEMINI_CONFIG_NO_RELOAD=1 AGY_SETTINGS_FILE="$A2" AGY_SETTINGS_DEFAULT="$ROOT/agy/settings.json" \
+     bash "$ROOT/gemini-config" add-allow "command(host)" >/dev/null 2>&1; then
+  fail "gemini-config add-allow accepted dangerous command(host)"
+else
+  pass "gemini-config add-allow refuses dangerous command(host)"
+fi
+if GEMINI_CONFIG_NO_RELOAD=1 AGY_SETTINGS_FILE="$A2" AGY_SETTINGS_DEFAULT="$ROOT/agy/settings.json" \
+     bash "$ROOT/gemini-config" add-allow "not-a-rule" >/dev/null 2>&1; then
+  fail "gemini-config add-allow accepted malformed rule"
+else
+  pass "gemini-config add-allow rejects malformed rule"
+fi
+if GEMINI_CONFIG_NO_RELOAD=1 AGY_SETTINGS_FILE="$A2" AGY_SETTINGS_DEFAULT="$ROOT/agy/settings.json" \
+     bash "$ROOT/gemini-config" remove-allow 0 >/dev/null 2>&1; then
+  fail "gemini-config remove-allow 0 succeeded (negative jq index bug!)"
+else
+  pass "gemini-config remove-allow 0 rejected (1-based index guard)"
+fi
+
+cli_sweep_ok=true
+for help_cmd in \
+  "gemini-config --help" "doctor --help" "gemini-login --help" "generate-gemini-md.sh --help" \
+  "gemini-settings-merge --help" "host-status --help" "host --help" "logs --help" \
+  "boot-mode --help" "docker-mode --help" "gemini-guard --help" "gemini-audit --help" \
+  "agy-remote-daemon --help" "guardian --help" "guardian-watch --help" "healthcheck --help" \
+  "tests/prompt-budget.sh --help"; do
+  # shellcheck disable=SC2086
+  if ! bash "$ROOT"/$help_cmd >/dev/null 2>&1; then
+    fail "--help did not exit 0: $help_cmd"
+    cli_sweep_ok=false
+  fi
+done
+for bad_cmd in \
+  "gemini-config allow-list extra" "gemini-config reset-allow extra" "gemini-config remote-qr extra" \
+  "gemini-config add-allow a b" "gemini-config remove-allow 1 extra" "gemini-config permission strict extra" \
+  "gemini-config agent-mode default extra" "gemini-config reload-remote extra" \
+  "doctor --bogus" "doctor --strict" "gemini-login --bogus" "gemini-login --status extra" \
+  "generate-gemini-md.sh --bogus" "gemini-settings-merge --bogus a b" \
+  "host-status --bogus" "boot-mode --bogus" "docker-mode --bogus" \
+  "gemini-guard --bogus" "gemini-audit --bogus" "agy-remote-daemon --bogus" \
+  "guardian --bogus" "guardian-watch --bogus" "healthcheck --bogus" \
+  "tests/prompt-budget.sh --bogus"; do
+  set +e
+  # shellcheck disable=SC2086
+  bash "$ROOT"/$bad_cmd >/dev/null 2>&1
+  brc=$?
+  set -e
+  if [ "$brc" -ne 64 ]; then
+    fail "expected exit 64 for unknown/extra args [$bad_cmd], got $brc"
+    cli_sweep_ok=false
+  fi
+done
+[ "$cli_sweep_ok" = true ] && pass "all CLIs support --help (exit 0) and reject unknown/extra args (exit 64)"
 
 # ── tmux.conf validation ─────────────────────────────────────────────────────
 echo "tmux.conf"

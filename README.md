@@ -4,7 +4,7 @@
 
 <h1 align="center">Gemini Unraid Manager</h1>
 
-An **unofficial community Unraid container** running Google's [Antigravity CLI (`agy`)](https://antigravity.google) or [Gemini CLI (`gemini`)](https://github.com/google-gemini/gemini-cli) as an interactive **Unraid system administrator** — reachable from your **browser or phone** ([antigravity.google.com](https://antigravity.google.com)), the **Unraid web console**, or **SSH**. Switch CLIs anytime via `AGENT_CLI=agy|gemini`.
+An **unofficial community Unraid container** running Google's [Antigravity CLI (`agy`)](https://antigravity.google) or [Gemini CLI (`gemini`)](https://github.com/google-gemini/gemini-cli) as an interactive **Unraid system administrator** — reachable from your **browser or phone** ([antigravity.google.com](https://antigravity.google.com)), the **Unraid web console**, or **SSH**. Switch CLIs anytime via `AGENT_CLI=agy|gemini` — **if you are not sure which one to choose, stick with the default `agy`** (works with personal Google AI Pro / Ultra accounts and includes browser/phone Remote Control).
 
 Ported from [mygrexit/claude-unraid-manager](https://github.com/mygrexit/claude-unraid-manager) (socket proxy design and initial version by drxen00).
 
@@ -15,8 +15,8 @@ Ported from [mygrexit/claude-unraid-manager](https://github.com/mygrexit/claude-
 ## Safety Model in 5 Lines
 
 1. **Guardian by default:** `gemini-unraid-manager-guardian` holds the Docker socket and only permits container list, logs, stats, top, start, stop, restart, and a fixed read-only `host-status` scan (`exec`, `create`, `rm`, and `inspect` are refused outside the container).
-2. **Read-only defaults:** `/boot` is mounted read-only (`/host/boot:ro`), no user shares are mounted, and `agy` runs in `request-review` mode.
-3. **Hard guardrails (`gemini-guard`):** Blocks disk formatting, wipes, new partition tables, mount-root deletion, and guardrail/audit tampering; forces an explicit approval prompt on output redirections to files, credential/SSH edits, plugins, SMART changes, network tools, and edits to its own rules.
+2. **Read-only & private defaults:** `/boot` is mounted read-only (`/host/boot:ro`), no user shares are mounted, sensitive config/credential files under `/root` are kept `0600`/`0700`, and `agy` runs in `request-review` mode.
+3. **Hard guardrails (`gemini-guard`):** Blocks disk formatting, wipes, new partition tables, mount-root deletion, and guardrail/audit tampering; forces an explicit approval prompt on output redirections to files, credential/SSH/`git config` edits, archive extractions into sensitive paths, plugins, SMART changes, network tools, and edits to its own rules.
 4. **Tamper-evident audit log (`gemini-audit`):** Every tool call logs one secret-redacted line to Docker Logs — and, behind the guardian, to the guardian's log and the **Unraid syslog**, paired with a 60-second integrity watcher (`guardian-watch`).
 5. **Opt-in full access:** Mounting `/var/run/docker.sock` directly unlocks `host ...` commands and full Docker access, which is **root-equivalent on the host** (guardrails reduce accidents, not a security boundary).
 
@@ -90,7 +90,7 @@ Detach (`Ctrl-b` `d`) anytime to run **`doctor`** (full health & guard check) or
 - **[docs/usage.md](docs/usage.md)** — Remote Control modes, `gemini-unraid` host shortcut, detached-shell commands (`doctor`, `gemini-config`, `logs --grep`, `host-status`), `AGENT_CLI=agy|gemini`, environment variables, local builds
 - **[docs/security.md](docs/security.md)** — guardian proxy rules, `gemini-audit` & `guardian-watch`, `agy` permission modes, `gemini-guard` tiers & safe self-test
 - **[CHANGELOG.md](CHANGELOG.md)** — version-by-version release history
-- **[docs/ca-readiness.md](docs/ca-readiness.md)** & **[docs/release-checklist.md](docs/release-checklist.md)** — Community Applications checklist & release process
+- **[docs/ca-readiness.md](docs/ca-readiness.md)**, **[docs/release-checklist.md](docs/release-checklist.md)** & **[docs/release-day-kit.md](docs/release-day-kit.md)** — Community Applications checklist, release process & forum-thread / launch kit
 
 ---
 

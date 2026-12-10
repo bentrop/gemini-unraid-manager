@@ -12,6 +12,7 @@
 #   gemini-login --pending-url  print the URL only while the tmux pane is actively
 #                               waiting on an OAuth sign-in screen (used by bashrc)
 set -u
+umask 077
 
 SESSION="${TMUX_SESSION:-main}"
 CLI="${AGENT_CLI:-agy}"
@@ -193,11 +194,26 @@ restart_session() {
 }
 
 case "${1:-}" in
-  --status)      print_status all; exit 0 ;;
-  --warn)        print_status warn; exit 0 ;;
-  --url)         print_url any; exit 0 ;;
-  --pending-url) print_url pending; exit 0 ;;
-  -h|--help)     awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 0 ;;
+  "") ;;
+  --status)
+    [ $# -eq 1 ] || { echo "usage: gemini-login [--status|--warn|--url|--pending-url|--help]" >&2; exit 64; }
+    print_status all; exit 0 ;;
+  --warn)
+    [ $# -eq 1 ] || { echo "usage: gemini-login [--status|--warn|--url|--pending-url|--help]" >&2; exit 64; }
+    print_status warn; exit 0 ;;
+  --url)
+    [ $# -eq 1 ] || { echo "usage: gemini-login [--status|--warn|--url|--pending-url|--help]" >&2; exit 64; }
+    print_url any; exit 0 ;;
+  --pending-url)
+    [ $# -eq 1 ] || { echo "usage: gemini-login [--status|--warn|--url|--pending-url|--help]" >&2; exit 64; }
+    print_url pending; exit 0 ;;
+  -h|--help)
+    [ $# -eq 1 ] || { echo "usage: gemini-login [--status|--warn|--url|--pending-url|--help]" >&2; exit 64; }
+    awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 0 ;;
+  *)
+    echo "gemini-login: unknown option '$1'" >&2
+    echo "usage: gemini-login [--status|--warn|--url|--pending-url|--help]" >&2
+    exit 64 ;;
 esac
 
 if [ -n "${TMUX:-}" ]; then

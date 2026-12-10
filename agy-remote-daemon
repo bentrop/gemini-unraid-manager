@@ -20,6 +20,20 @@
 # IMPORTANT: Never invoke `agy remote-control serve --help` — it ignores `--help`
 # and starts a second blocking `serve` process.
 set -uo pipefail
+umask 077
+
+case "${1:-}" in
+  -h|--help)
+    awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
+    exit 0 ;;
+  -*)
+    echo "usage: agy-remote-daemon [instance-name]" >&2
+    exit 64 ;;
+esac
+if [ $# -gt 1 ]; then
+  echo "usage: agy-remote-daemon [instance-name]" >&2
+  exit 64
+fi
 
 NAME="${1:-${REMOTE_CONTROL_NAME:-$(hostname)}}"
 CHECK_INTERVAL="${AGY_RC_CHECK_INTERVAL:-30}"
@@ -32,7 +46,12 @@ SLEEP_PID=""
 RELOAD_REQUESTED=false
 
 set_status() {
-  printf '%s\n' "$1" > "$STATUS_FILE" 2>/dev/null || true
+  local tmp="${STATUS_FILE}.tmp.$$"
+  if printf '%s\n' "$1" > "$tmp" 2>/dev/null; then
+    mv -f "$tmp" "$STATUS_FILE" 2>/dev/null || rm -f "$tmp"
+  else
+    rm -f "$tmp" 2>/dev/null || true
+  fi
 }
 
 status_pid() {

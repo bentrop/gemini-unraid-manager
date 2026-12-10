@@ -10,11 +10,23 @@
 # Paths can be overridden through the environment so the script can be
 # exercised outside the container (see tests/run.sh).
 set -euo pipefail
+umask 077
 
 QUICK=false
-if [ "${1:-}" = "--quick" ]; then
-  QUICK=true
+if [ $# -gt 1 ]; then
+  echo "usage: generate-gemini-md.sh [--quick] [--help]" >&2
+  exit 64
 fi
+case "${1:-}" in
+  "") ;;
+  --quick) QUICK=true ;;
+  -h|--help)
+    awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
+    exit 0 ;;
+  *)
+    echo "generate-gemini-md.sh: unknown option '$1' (expected: --quick)" >&2
+    exit 64 ;;
+esac
 
 DEST_FINAL="${GEMINI_MD_DEST:-/workspace/GEMINI.md}"
 ENV_FINAL="${ENVIRONMENT_MD_DEST:-$(dirname "$DEST_FINAL")/ENVIRONMENT.md}"

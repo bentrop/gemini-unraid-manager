@@ -27,16 +27,33 @@
 # response (`{"decision":"allow"}` for PreToolUse, `{}` otherwise) so tool
 # execution is never broken.
 set -uo pipefail
+umask 077
 
 guard_decision=""
 guard_reason=""
 notice=0
-if [ "${1:-}" = "--guard" ]; then
-  guard_decision=${2:-}
-  guard_reason=${3:-}
-elif [ "${1:-}" = "--notice" ]; then
-  notice=1
-fi
+case "${1:-}" in
+  "") ;;
+  --guard)
+    if [ $# -ne 3 ]; then
+      echo "usage: gemini-audit --guard <blocked|asks> <reason>" >&2
+      exit 64
+    fi
+    guard_decision=$2
+    guard_reason=$3 ;;
+  --notice)
+    if [ $# -ne 1 ]; then
+      echo "usage: gemini-audit --notice" >&2
+      exit 64
+    fi
+    notice=1 ;;
+  -h|--help)
+    awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
+    exit 0 ;;
+  *)
+    echo "gemini-audit: unknown option '$1' (expected: --guard, --notice, or no arguments)" >&2
+    exit 64 ;;
+esac
 
 # Installed: fixed paths, PATH and HOME (-ef is a shell builtin).
 if [ "$0" -ef /usr/local/bin/gemini-audit ]; then

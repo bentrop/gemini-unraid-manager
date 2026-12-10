@@ -2,13 +2,14 @@
 # gemini-session — keeps Gemini CLI (`gemini`) or Antigravity CLI (`agy`)
 # running inside the tmux session.
 #
-# Selected via AGENT_CLI=gemini|agy (default: gemini).
+# Selected via AGENT_CLI=gemini|agy (default: agy).
 # When the CLI exits (crash, /quit, /exit, update), it is restarted after a
 # short pause so the session comes back on its own. Ctrl-C during the pause
 # drops to a shell instead. If it keeps exiting right away, the resume flag
 # (`--resume` for gemini, `--continue` for agy) is dropped first; if that does
 # not help, the loop gives up after a few attempts rather than scrolling forever.
 # All arguments are passed through to the selected CLI.
+umask 077
 
 CLI="${AGENT_CLI:-agy}"
 case "$CLI" in

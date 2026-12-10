@@ -13,6 +13,16 @@
 # the proxy is no boundary and the honest answer is "full".
 # DOCKER_SOCK overrides the raw socket path (tests).
 set -uo pipefail
+case "${1:-}" in
+  "") ;;
+  -h|--help)
+    awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
+    exit 0 ;;
+  *)
+    echo "usage: docker-mode [--help]" >&2
+    exit 64 ;;
+esac
+[ $# -eq 0 ] || { echo "usage: docker-mode [--help]" >&2; exit 64; }
 
 # shellcheck source=docker-env
 . "$(dirname "$0")/docker-env"

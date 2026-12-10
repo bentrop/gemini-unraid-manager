@@ -46,10 +46,10 @@ proxy() {
 }
 
 cleanup() {
-  raw rm -f "$GUARDIAN" "$TARGET" gum-acc-manager >/dev/null 2>&1
+  raw rm -f "$GUARDIAN" "$TARGET" gum-acc-manager gum-acc-ca-mgr >/dev/null 2>&1
   raw volume rm gum-acc-vol >/dev/null 2>&1
   raw network rm gum-acc-net >/dev/null 2>&1
-  rm -rf "$SOCKDIR"
+  rm -rf "$SOCKDIR" "${CA_HOME:-}" "${CA_WS:-}" "${CA_BOOT:-}"
 }
 trap cleanup EXIT
 
@@ -322,6 +322,80 @@ else
   fail "GEMINI.md not rewritten: $(raw logs "$MGR" 2>&1 | tail -5)"
 fi
 raw rm -f "$MGR" >/dev/null
+
+# ── Full fresh CA-template Guardian-mode manager boot (end-to-end) ───────────
+echo "fresh CA-style manager in guardian mode (end-to-end)"
+CA_MGR=gum-acc-ca-mgr
+CA_HOME=$(mktemp -d)
+CA_WS=$(mktemp -d)
+CA_BOOT=$(mktemp -d)
+# Seed a deliberately loose 0666 file to verify startup permission repair.
+mkdir -p "$CA_HOME/.gemini/antigravity-cli"
+printf '{}\n' > "$CA_HOME/.gemini/antigravity-cli/settings.json"
+chmod 777 "$CA_HOME/.gemini" "$CA_HOME/.gemini/antigravity-cli"
+chmod 666 "$CA_HOME/.gemini/antigravity-cli/settings.json"
+raw run -d --name "$CA_MGR" \
+  -v "$CA_HOME:/root:rw" \
+  -v "$CA_WS:/workspace:rw" \
+  -v "$SOCKDIR:/run/guardian:ro" \
+  -v "$CA_BOOT:/host/boot:ro" \
+  -e AGENT_CLI=agy \
+  -e AUDIT_LOG=true \
+  -e REMOTE_CONTROL=false \
+  "$IMAGE" >/dev/null
+for _ in $(seq 60); do
+  raw logs "$CA_MGR" 2>&1 | grep -q 'Gemini Unraid Manager is running' && [ -s "$CA_WS/ENVIRONMENT.md" ] && break
+  sleep 1
+done
+ca_log=$(raw logs "$CA_MGR" 2>&1 || true)
+if printf '%s\n' "$ca_log" | grep -q 'Guardian proxy' && printf '%s\n' "$ca_log" | grep -q 'Boot flash: ro' && printf '%s\n' "$ca_log" | grep -q 'guardian/Unraid syslog'; then
+  pass "fresh CA manager startup card reports guardian, boot ro, and syslog audit"
+else
+  fail "fresh CA manager startup card unexpected: $(printf '%s\n' "$ca_log" | tail -12)"
+fi
+if printf '%s\n' "$ca_log" | grep -q 'Permissions: tightened'; then
+  pass "fresh CA manager repaired loose 0666/0777 permissions on start"
+else
+  fail "fresh CA manager did not log permission repair"
+fi
+if doc_out=$(raw exec "$CA_MGR" doctor --plain 2>&1); then
+  if printf '%s\n' "$doc_out" | grep -q 'Sensitive file permissions: private' \
+     && printf '%s\n' "$doc_out" | grep -q 'Docker access: guardian socket proxy' \
+     && printf '%s\n' "$doc_out" | grep -q 'Audit log: active (Docker logs + guardian/Unraid syslog' \
+     && printf '%s\n' "$doc_out" | grep -q '7/7 checks passed'; then
+    pass "fresh CA manager doctor passes with 0 FAILs (perms, guardian, audit, 7/7 guard)"
+  else
+    fail "fresh CA manager doctor missing expected OK lines: $doc_out"
+  fi
+else
+  fail "fresh CA manager doctor exited non-zero: $doc_out"
+fi
+if raw logs "$GUARDIAN" 2>&1 | grep -q 'guard-blocked.*wipefs'; then
+  fail "doctor self-test leaked fake wipefs alert into guardian audit log"
+else
+  pass "doctor self-test wrote zero fake alerts to guardian audit log"
+fi
+if raw exec "$CA_MGR" sh -c 'umask 0000 && gemini-config add-allow "command(uptime)" >/dev/null && gemini-config remove-allow "command(uptime)" >/dev/null'; then
+  m_set=$(raw exec "$CA_MGR" stat -c '%a' /root/.gemini/antigravity-cli/settings.json 2>/dev/null || echo '?')
+  m_bak=$(raw exec "$CA_MGR" stat -c '%a' /root/.gemini/antigravity-cli/settings.json.bak 2>/dev/null || echo '?')
+  if [ "$m_set" = "600" ] && [ "$m_bak" = "600" ]; then
+    pass "docker exec gemini-config under umask 0000 keeps settings + backup 0600"
+  else
+    fail "gemini-config under umask 0000 produced loose modes: settings=$m_set bak=$m_bak"
+  fi
+else
+  fail "docker exec gemini-config add-allow/remove-allow failed"
+fi
+ca_pid=$(raw inspect -f '{{.State.Pid}}' "$CA_MGR" 2>/dev/null || echo 0)
+if [ "${ca_pid:-0}" -gt 0 ]; then
+  wdiff=$(raw exec "$GUARDIAN" guardian-watch --compare / "/proc/$ca_pid/root" 2>&1 || true)
+  if [ -z "$wdiff" ]; then
+    pass "guardian-watch reports zero integrity diffs on fresh CA manager"
+  else
+    fail "guardian-watch reported diffs on clean CA manager: $wdiff"
+  fi
+fi
+raw rm -f "$CA_MGR" >/dev/null
 
 # With the raw socket mounted as well, the proxy is no boundary; say so.
 out=$(raw run --rm -v "$RAW:/var/run/docker.sock" -v "$SOCKDIR:/run/guardian:ro" \

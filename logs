@@ -11,14 +11,19 @@
 # log are read as data, not as commands. `-f`/`--follow` is dropped; this
 # tool returns, it does not stream.
 set -uo pipefail
+umask 077
 
 usage() {
-  echo "usage: logs <container> [docker logs options, e.g. --tail 500 --since 1h --grep error -i]" >&2
+  echo "usage: logs <container> [docker logs options, e.g. --tail 500 --since 1h --grep error -i]"
 }
 
-if [ $# -eq 0 ] || [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
-  usage
+if [ $# -eq 0 ]; then
+  usage >&2
   exit 64
+fi
+if [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
+  usage
+  exit 0
 fi
 
 # The container name is the first argument, or, when options come first
@@ -47,7 +52,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 if [ -z "$name" ]; then
-  usage
+  usage >&2
   exit 64
 fi
 opts=()
@@ -122,11 +127,11 @@ api_logs() {
   esac
   local body code
   body=$(mktemp) || return 1
+  trap 'rm -f "${body:-}"' RETURN
   code=$(curl -sS --unix-socket "$sock" -o "$body" -w '%{http_code}' \
     "http://localhost/containers/$name/logs?$q" 2>&1)
   if [ "$code" != 200 ]; then
     echo "logs: Docker answered ${code}: $(jq -r '.message // empty' "$body" 2>/dev/null || head -c 300 "$body")" >&2
-    rm -f "$body"
     return 1
   fi
   perl -e '
@@ -139,7 +144,6 @@ api_logs() {
         $p += 8 + $n;
       }
     } else { print $d }' < "$body"
-  rm -f "$body"
 }
 
 # shellcheck source=docker-env

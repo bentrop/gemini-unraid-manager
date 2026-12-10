@@ -59,8 +59,8 @@ Press `Ctrl-b` then `d` to land in a container shell while the agent keeps runni
 | Command | What it does |
 |---|---|
 | `tmux attach -t main` | Re-attach to the running agent session |
-| `doctor` / `doctor --prompt-budget` | Run a 2-second health, auth, Docker liveness, disk space, `GEMINI.md` size, broad-allowlist, audit log, and `gemini-guard` dry-run self-check (no syslog noise). `--prompt-budget` runs the 9-task read-only prompt-budget eval (`--strict` also flags outside-workspace `read_file` prompts) |
-| `gemini-config` | Interactive settings helper (`allow-list`, `add-allow`, `remove-allow`, `reset-allow`, `permission`, `agent-mode`, `eval`, `reload-remote`, `refresh`, `remote-qr`) — keeps up to 3 rolling `.bak` backups and live-reloads the Remote Control daemon after settings edits |
+| `doctor` / `doctor --prompt-budget` | Run a 2-second health, auth, Docker liveness, disk space, sensitive file permissions (`0600`/`0700`), `GEMINI.md` size, broad-allowlist, audit log, and `gemini-guard` dry-run self-check (no syslog noise). `--prompt-budget` runs the 9-task read-only prompt-budget eval showing exact denied paths/commands (`--strict` also flags outside-workspace `read_file` prompts) |
+| `gemini-config` | Interactive settings helper (`allow-list`, `add-allow [rule]`, `remove-allow <#|rule>`, `reset-allow`, `permission`, `agent-mode`, `eval`, `reload-remote`, `refresh`, `remote-qr`) — keeps up to 3 rolling `0600` `.bak` backups and live-reloads the Remote Control daemon after settings edits |
 | `host-status` | Read-only overview of the Unraid host (SMART, disk/flash `df` usage, ZFS, btrfs, array, VMs, plugins, network). Works behind the guardian and in full mode. Wakes spun-down disks |
 | `logs <container> [--tail 500 --since 1h --grep <regex> -i]` | Read sanitized container logs with optional built-in regex filtering (zero prompts, works behind the guardian without `docker inspect`) |
 | `docker-mode` | Print active Docker access mode (`proxy`, `full`, or `none`) |
@@ -77,6 +77,8 @@ If `agy` or `gemini` exits (crash, `/exit`, update), `gemini-session` waits 5 se
 - After **5** fast exits: stops restarting so the error stays visible on screen.
 
 ## Choosing a CLI (`AGENT_CLI`) & Config Files
+
+> **Not sure which one to pick?** Stick with the default **`AGENT_CLI=agy`**. It covers personal Google AI Pro/Ultra sign-in and browser/phone Remote Control out of the box. Switch to `gemini` only if you specifically want `@google/gemini-cli` with an API key or Vertex AI.
 
 | | `AGENT_CLI=agy` (default) | `AGENT_CLI=gemini` |
 |---|---|---|

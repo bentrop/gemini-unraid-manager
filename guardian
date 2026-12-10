@@ -27,6 +27,21 @@
 # mount of the directory is read-only. If any core service stops, the guardian
 # exits and Docker restarts it.
 set -uo pipefail
+umask 077
+
+case "${1:-}" in
+  "") ;;
+  -h|--help)
+    awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
+    exit 0 ;;
+  *)
+    echo "usage: guardian [--help]" >&2
+    exit 64 ;;
+esac
+if [ $# -gt 0 ]; then
+  echo "usage: guardian [--help]" >&2
+  exit 64
+fi
 
 DIR="${GUARDIAN_DIR:-/guardian}"
 RAW="${GUARDIAN_DOCKER_SOCK:-/var/run/docker.sock}"
@@ -101,7 +116,7 @@ case "${GUARDIAN_WATCH_INTERVAL:-}" in ''|0|*[!0-9]*) restart_after=60 ;; *) res
   done ) &
 watcher=$!
 
-echo $$ > "$PIDFILE"
+printf '%s\n' "$$" > "${PIDFILE}.tmp.$$" && mv -f "${PIDFILE}.tmp.$$" "$PIDFILE"
 echo "guardian: Docker API filtered at $DIR/docker.sock, host scan at $DIR/scan.sock, audit log at $DIR/audit.sock"
 echo "guardian: allowed GET  $ALLOW_GET"
 echo "guardian: allowed HEAD $ALLOW_HEAD"

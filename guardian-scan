@@ -17,6 +17,7 @@
 # `zpool status` on a faulted pool) is killed and counts as failed, so one
 # stuck command cannot block every later request.
 set -uo pipefail
+umask 077
 
 CACHE="${HOST_SCAN_CACHE:-/dev/shm/gemini-guardian-scan}"
 SCRIPT="${HOST_SCAN_SCRIPT:-/usr/local/share/gemini-unraid-manager/host-scan.sh}"
@@ -60,7 +61,7 @@ if [ "$keep" = false ]; then
   # behind must not hold it. Nor the connection (</dev/null): nothing the
   # client sent reaches a host command.
   if { echo "::SCAN_AT::$now"; timeout -k 5 "$TIMEOUT" "${ENTER[@]}" sh -c "$(cat "$SCRIPT")" 9>&- </dev/null; } > "$tmp" 2>/dev/null \
-     && grep -q '^::HOSTNAME::.' "$tmp"; then
+     && [ -s "$tmp" ] && grep -q '^::HOSTNAME::.' "$tmp"; then
     mv -f "$tmp" "$CACHE/scan.txt"
     echo "guardian-scan: scan written ($(grep -c '^::' "$CACHE/scan.txt") entries)" >&2
   else

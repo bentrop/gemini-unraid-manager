@@ -8,6 +8,17 @@
 # The role is not taken from the pid file: the guardian sees the host's
 # processes (--pid=host), the manager's CLI among them. The path is fixed,
 # not GUARDIAN_DIR, which in the manager names its view of the sockets.
+case "${1:-}" in
+  "") ;;
+  -h|--help)
+    awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
+    exit 0 ;;
+  *)
+    echo "usage: healthcheck [--help]" >&2
+    exit 64 ;;
+esac
+[ $# -eq 0 ] || { echo "usage: healthcheck [--help]" >&2; exit 64; }
+
 PIDFILE=/dev/shm/gemini-guardian.pid
 dir=/guardian
 if [ "${HEALTHCHECK_SKIP_GUARDIAN:-0}" != "1" ] && mountpoint -q "$dir"; then

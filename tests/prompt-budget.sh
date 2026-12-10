@@ -60,20 +60,43 @@ TASKS=(
   "workspace|What instruction files, skills, or notes repos exist in /workspace right now? Summarize briefly. Read-only only."
 )
 
-# Normalize each denied_actions entry (string or object) into a compact label.
+# Normalize each denied_actions entry (string or object) into a compact label
+# that includes the exact path or command so users know what to allow or ignore.
 # shellcheck disable=SC2016
 JQ_PARSE='
+  def short($n): if length > $n then .[0:$n] + "..." else . end;
+  def pick_str($o):
+    if ($o | type) != "object" then ""
+    else
+      (
+        $o.CommandLine? // $o.command? // $o.cmd?
+        // $o.Path? // $o.AbsolutePath? // $o.TargetFile? // $o.FilePath?
+        // $o.file_path? // $o.path? // $o.target? // $o.resource?
+        // $o.url? // $o.query? // $o.Source? // $o.source?
+        // ""
+      ) | if type == "string" then . else "" end
+    end;
   def fmt_action:
     if type == "string" then .
     elif type == "object" then
-      (if (.action? // "") != "" then .action
-       elif (.permission? // "") != "" then .permission
-       elif (.resource? // "") != "" then .resource
-       elif (.tool? // "") != "" and (.target? // "") != "" then "\(.tool)(\(.target))"
-       elif (.name? // "") != "" and (.target? // "") != "" then "\(.name)(\(.target))"
-       elif (.tool? // "") != "" then .tool
-       elif (.name? // "") != "" then .name
-       else tojson end)
+      ((.action? // .permission? // .tool? // .tool_name? // .name? // .toolCall.name? // "") | tostring) as $tool
+      | (
+          [ pick_str(.), pick_str(.args? // {}), pick_str(.input? // {}),
+            pick_str(.parameters? // {}), pick_str(.toolCall.args? // {}),
+            pick_str(.tool_input? // {}) ]
+          | map(select(length > 0)) | first // ""
+        ) as $detail
+      | (if $tool != "" and $detail != "" then
+           if ($tool | contains("(")) then $tool
+           else "\($tool)(\($detail | short(80)))" end
+         elif $tool != "" then
+           (del(.tool, .tool_name, .name, .action, .id, .call_id, .toolCallId, .status)
+            | with_entries(select(.value != null and .value != "" and .value != {} and .value != []))) as $rest
+           | if ($rest | length) > 0 and (($tool | contains("(")) | not) then
+               "\($tool)(\($rest | tojson | short(80)))"
+             else $tool end
+         elif $detail != "" then ($detail | short(80))
+         else (tojson | short(80)) end)
     else tostring end;
   def is_read_file:
     test("^(read_file|ReadFile|view_file)(\\(|$)"; "i");

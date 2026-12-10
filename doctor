@@ -10,17 +10,19 @@
 #   doctor --ci               offline image check (skips live auth/daemon/tmux)
 #   doctor --plain            disable ANSI colors
 set -uo pipefail
+umask 077
 
 CI_MODE=false
 PLAIN=false
 RUN_EVAL=false
+STRICT_EVAL=false
 EVAL_ARGS=()
 for arg in "$@"; do
   case "$arg" in
     --ci)            CI_MODE=true ;;
     --plain)         PLAIN=true ;;
     --prompt-budget) RUN_EVAL=true ;;
-    --strict)        EVAL_ARGS+=(--strict) ;;
+    --strict)        STRICT_EVAL=true; EVAL_ARGS+=(--strict) ;;
     -h|--help)
       awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
       exit 0 ;;
@@ -29,6 +31,12 @@ for arg in "$@"; do
       exit 64 ;;
   esac
 done
+
+if [ "$STRICT_EVAL" = true ] && [ "$RUN_EVAL" = false ]; then
+  echo "doctor: --strict can only be used with --prompt-budget" >&2
+  echo "usage: doctor [--ci] [--plain] [--prompt-budget [--strict]]" >&2
+  exit 64
+fi
 
 BIN_DIR=$(cd "$(dirname "$0")" && pwd)
 SHARE="${GEMINI_MD_SHARE:-/usr/local/share/gemini-unraid-manager}"
@@ -287,13 +295,20 @@ if [ -f "$AGY_SETTINGS" ]; then
     # Flag overly broad permissions.allow entries (e.g. accidental "Always allow host").
     broad=$(jq -r '
       (.permissions.allow // [])[] | select(
-        . == "command(*)" or . == "command(host)" or . == "command(docker)"
-        or . == "command(sh)" or . == "command(bash)" or . == "command(zsh)"
+        . == "command(*)" or . == "command(host)" or . == "command(host )"
+        or . == "command(docker)" or . == "command(docker )"
+        or . == "command(sh)" or . == "command(bash)" or . == "command(zsh)" or . == "command(dash)"
         or . == "command(rm)" or . == "command(sudo)" or . == "command(env)"
         or . == "command(python)" or . == "command(python3)" or . == "command(node)"
+        or . == "command(perl)" or . == "command(ruby)" or . == "command(php)"
         or . == "command(curl)" or . == "command(wget)" or . == "command(ssh)"
-        or . == "write_file(*)" or . == "write_file(/)" or . == "write_file(/host/boot)"
-        or . == "write_file(/root)" or . == "write_file(/root/.gemini)"
+        or . == "command(tar)" or . == "command(unzip)" or . == "command(git)" or . == "command(git config)"
+        or . == "write_file(*)" or . == "edit_file(*)" or . == "delete_file(*)" or . == "move_file(*)"
+        or . == "write_file(/)" or . == "edit_file(/)"
+        or . == "write_file(/host/boot)" or . == "edit_file(/host/boot)"
+        or . == "write_file(/root)" or . == "edit_file(/root)"
+        or . == "write_file(/root/.gemini)" or . == "edit_file(/root/.gemini)"
+        or . == "write_file(/root/.ssh)" or . == "edit_file(/root/.ssh)"
       )
     ' "$AGY_SETTINGS" 2>/dev/null | paste -sd ', ' - || true)
     if [ -n "$broad" ]; then
@@ -342,6 +357,67 @@ if [ -f "$AGY_HOOKS" ]; then
   fi
 elif [ "$CI_MODE" = false ]; then
   fail "agy hooks.json missing at $AGY_HOOKS"
+fi
+
+# 6b. Sensitive file & directory permissions (never group/world-writable)
+PERM_HOME="${DOCTOR_HOME_DIR:-/root}"
+perm_write_bad=()
+perm_read_bad=()
+check_perm_path() {
+  local p="$1" is_pub="${2:-false}"
+  [ -e "$p" ] && [ ! -L "$p" ] || return 0
+  if [ -n "$(find "$p" -maxdepth 0 -perm /022 2>/dev/null)" ]; then
+    perm_write_bad+=("$p")
+  elif [ "$is_pub" = false ] && [ -n "$(find "$p" -maxdepth 0 -perm /077 2>/dev/null)" ]; then
+    perm_read_bad+=("$p")
+  fi
+}
+for d in "$PERM_HOME/.gemini" "$PERM_HOME/.gemini/antigravity-cli" "$PERM_HOME/.gemini/config" "$PERM_HOME/.gemini/policies" "$PERM_HOME/.ssh" "$PERM_HOME/.config/gh" "$PERM_HOME/.docker"; do
+  check_perm_path "$d"
+done
+if [ -d "$PERM_HOME/.gemini" ]; then
+  while IFS= read -r -d '' f; do
+    check_perm_path "$f"
+  done < <(find "$PERM_HOME/.gemini" -maxdepth 3 -type f \( \
+    -name 'settings.json*' -o -name 'hooks.json*' -o -name 'oauth*' \
+    -o -name '*auth*' -o -name '*cred*' -o -name '*token*' \
+    -o -path "$PERM_HOME/.gemini/policies/*" \
+  \) -print0 2>/dev/null)
+fi
+if [ -d "$PERM_HOME/.ssh" ]; then
+  while IFS= read -r -d '' f; do
+    case "$f" in
+      *.pub) check_perm_path "$f" true ;;
+      *)     check_perm_path "$f" false ;;
+    esac
+  done < <(find "$PERM_HOME/.ssh" -maxdepth 2 -type f -print0 2>/dev/null)
+fi
+for f in "$PERM_HOME/.git-credentials" "$PERM_HOME/.gitconfig" "$PERM_HOME/.netrc" "$PERM_HOME/.docker/config.json"; do
+  check_perm_path "$f"
+done
+if [ -d "$PERM_HOME/.config/gh" ]; then
+  while IFS= read -r -d '' f; do
+    check_perm_path "$f"
+  done < <(find "$PERM_HOME/.config/gh" -maxdepth 2 -type f -print0 2>/dev/null)
+fi
+# Also check overridden AGY_SETTINGS / AGY_HOOKS paths if outside PERM_HOME.
+for extra_f in "$AGY_SETTINGS" "$AGY_HOOKS"; do
+  case "$extra_f" in
+    "$PERM_HOME"/*) ;;
+    *) check_perm_path "$extra_f" ;;
+  esac
+done
+
+if [ "${#perm_write_bad[@]}" -gt 0 ]; then
+  sample=$(printf '%s\n' "${perm_write_bad[@]}" | head -5 | paste -sd ', ' -)
+  [ "${#perm_write_bad[@]}" -gt 5 ] && sample="$sample, ... (${#perm_write_bad[@]} total)"
+  fail "Sensitive files are group/world-writable: $sample — restart the container to auto-repair (or run chmod 600 on files / 700 on dirs)"
+elif [ "${#perm_read_bad[@]}" -gt 0 ]; then
+  sample=$(printf '%s\n' "${perm_read_bad[@]}" | head -5 | paste -sd ', ' -)
+  [ "${#perm_read_bad[@]}" -gt 5 ] && sample="$sample, ... (${#perm_read_bad[@]} total)"
+  warn "Sensitive files are group/world-readable: $sample — restart the container to auto-repair to 0600/0700"
+elif [ "$CI_MODE" = false ] || [ -d "$PERM_HOME/.gemini" ] || [ -f "$AGY_SETTINGS" ]; then
+  ok "Sensitive file permissions: private (no group/world-writable files)"
 fi
 
 # 7. gemini-guard live dry-run self-test (--selftest suppresses audit logging

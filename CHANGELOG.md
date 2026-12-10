@@ -2,6 +2,24 @@
 
 All notable changes to `gemini-unraid-manager` are documented here.
 
+## 0.5.0-rc.2 (2026-12-10)
+
+Final release candidate ahead of `v0.5.0` and Unraid Community Applications submission.
+
+- **File permissions & atomic write hardening:**
+  - Set `umask 077` at the top of every state-writing script, interactive Console shell (`/etc/bash.bashrc`), spawned CLI session (`gemini-session`), and guardian helper so `docker exec` (which inherits `umask 0000`) never creates world-writable settings, hooks, or backups.
+  - Added automatic startup permission repair in `entrypoint.sh` (`0700` on sensitive dirs, `0600` on sensitive config/policy/hook/credential files, `0644` on `*.pub`) with a single summary log line when anything is tightened.
+  - Added a `doctor` check flagging any group/world-writable sensitive files (`FAIL`, non-zero exit) or group/world-readable secrets (`WARN`), listing offenders and the fix.
+  - Made every config copy, version stamp, backup rotation, Remote Control status file, captured login URL, and guardian RAM state file write atomic (temp file + `[ -s ]`/JSON validation + `chmod 600` + `mv`).
+- **`gemini-guard` hardening:**
+  - Added credential-file `force_ask`/`ask` protection for write forms of `git config` (`--global`, `--system`, `-f`/`--file`, `set`/`unset`, `credential.*`, `core.hooksPath`/`sshCommand`/`fsmonitor`) while keeping read forms (`--get*`, `--list`, `-l`, `--help`) silent.
+  - Added `force_ask`/`ask` protection for archive extraction (`tar -x`, `unzip`, `cpio -i`) into sensitive system, home, or config directories (`/`, `/root`, `~`, `/etc`, `/usr`, `/host/boot`, `~/.gemini`, `~/.ssh`, or `-P`/`--absolute-names`), while keeping `tar -tf` / `unzip -l` silent.
+  - Broadened shell startup protection to cover `~/.bashrc`, `~/.profile`, and `~/.bash_profile` in addition to `/root/...`.
+- **CLI, prompt-budget & first-run polish:**
+  - Updated `tests/prompt-budget.sh` to extract exact denied file paths and commands from nested `.args`/`.input`/`.parameters`/`.toolCall.args` objects (printing e.g. `read_file(/host/boot/config/ident.cfg)` instead of bare `read_file`).
+  - Extended `gemini-config add-allow` to accept either no arguments (add missing shipped rules) or one exact custom rule (validated, refuses risky/broad rules, with atomic backup + live reload). Fixed `remove-allow 0` negative-index bug. All CLIs now support accurate `--help` (`exit 0`) and reject unknown/extra arguments (`exit 64`).
+  - Added clearer default-`agy` guidance in templates and docs, sharper first-run startup summary, full end-to-end fresh CA-template Guardian verification in CI, and the `v0.5.0` release-day kit (`docs/release-day-kit.md`).
+
 ## 0.5.0-rc.1 (2026-12-10)
 
 Release candidate prepared for multi-week Unraid soak testing ahead of Community Applications submission.

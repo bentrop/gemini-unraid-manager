@@ -37,11 +37,24 @@
 #   gemini-guard --selftest   dry-run mode used by `doctor`; skips gemini-audit
 #                             so self-tests never write fake alerts to syslog.
 set -uo pipefail
+umask 077
 
 SELFTEST=false
-if [ "${1:-}" = "--selftest" ]; then
-  SELFTEST=true
-fi
+case "${1:-}" in
+  "") ;;
+  --selftest)
+    if [ $# -ne 1 ]; then
+      echo "usage: gemini-guard [--selftest] [--help]" >&2
+      exit 64
+    fi
+    SELFTEST=true ;;
+  -h|--help)
+    awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
+    exit 0 ;;
+  *)
+    echo "gemini-guard: unknown option '$1' (expected: --selftest, or no arguments)" >&2
+    exit 64 ;;
+esac
 
 ORIG_HOME="${HOME:-/root}"
 if [ "$0" -ef /usr/local/bin/gemini-guard ]; then
@@ -314,7 +327,7 @@ FLASH="/(host/)?boot(/|${T})"
 PROC_ROOT="/proc/[0-9]+/root(/|${T})"
 PROTECTED_DIRS="((^|[^[:alnum:]_.-])\.gemini(/|${T})|/etc/[^/[:space:]\"']*[*?[]|/usr/local/(bin/)?[^/[:space:]\"']*[*?[]|ld\.so\.preload)"
 CRED_FILES="((^|/|~/)(\.ssh(/|${T})|\.git-credentials${T}|\.gitconfig${T}|\.netrc${T}|\.config/gh(/|${T})|\.docker/config\.json${T}))"
-INSTR_FILES="((^|/|[\"'])(GEMINI|AGENTS|ENVIRONMENT)\.md${T}|(^|/)\.gemini/(config/|antigravity-cli/)?((rules|skills|agents)(/|${T})|(rules|skills|agents)\.json${T})|(^|/)(\.|_)agents?/((rules|skills|agents)(/|${T})|(rules|skills|agents)\.json${T})|/workspace/[^[:space:];&|]*[Rr][Uu][Ll][Ee][Ss][^[:space:];&|]*\.md${T}|(^|/root/)\.(bashrc|profile|bash_profile)${T})"
+INSTR_FILES="((^|/|[\"'])(GEMINI|AGENTS|ENVIRONMENT)\.md${T}|(^|/)\.gemini/(config/|antigravity-cli/)?((rules|skills|agents)(/|${T})|(rules|skills|agents)\.json${T})|(^|/)(\.|_)agents?/((rules|skills|agents)(/|${T})|(rules|skills|agents)\.json${T})|/workspace/[^[:space:];&|]*[Rr][Uu][Ll][Ee][Ss][^[:space:];&|]*\.md${T}|(^|/|~/)\.(bashrc|profile|bash_profile)${T})"
 DOCKER_HOSTY="(--privileged|--pid[= ]host|--net(work)?[= ]host|--ipc[= ]host|--userns[= ]host|--uts[= ]host|--cgroupns[= ]host|--cap-add|--security-opt|--device([[:space:]]|=)|(-v|--volume)([[:space:]]*|=)[\"']?/(:|(boot|dev|etc|root|proc|sys|var/run|run)([:/\"'[:space:]]|$))|--mount[[:space:]]*[^[:space:]]*(source|src)=/(,|(boot|dev|etc|root|proc|sys|var/run|run)([,/\"'[:space:]]|$))|docker\.sock)"
 FLASH_TOUCH="(>>?\|?[[:space:]]*${Q}${FLASH}|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*${Q}${FLASH})"
 
@@ -355,6 +368,35 @@ for rule in "${ask_rules[@]}"; do
     emit_ask "gemini-guard: $label."
   fi
 done
+
+# git config writes targeting global/system/explicit config files (e.g.
+# ~/.gitconfig) or security-sensitive keys (credential.*, core.hooksPath,
+# core.sshCommand, core.fsmonitor). Read forms (--get*, --list, -l, --help)
+# stay silent unless combined with an explicit write flag.
+GIT_CFG_SEG="${B}git[[:space:]]+([^;&|]*[[:space:]])?config${T}[^;&|]*"
+GIT_CFG_READ="[[:space:]](-l|--list|--get|--get-all|--get-regexp|--get-urlmatch|--get-color|--get-colorbool|-h|--help)(${T}|=)"
+GIT_CFG_WRITE="[[:space:]](--add|--replace-all|--unset|--unset-all|--rename-section|--remove-section|-e|--edit|set|unset)(${T}|=)"
+GIT_CFG_TARGET="([[:space:]](--global|--system|-f|--file)(=|[[:space:]])|credential\.[[:alnum:]_.-]+|core\.(hooksPath|sshCommand|fsmonitor))"
+while IFS= read -r seg; do
+  [ -n "$seg" ] || continue
+  printf '%s\n' "$seg" | grep -Eq -- "$GIT_CFG_TARGET" || continue
+  if printf '%s\n' "$seg" | grep -Eq -- "$GIT_CFG_WRITE" || ! printf '%s\n' "$seg" | grep -Eq -- "$GIT_CFG_READ"; then
+    emit_ask "gemini-guard: modifies Git configuration (~/.gitconfig, system config, or credential/hook settings via git config). Changes here can alter stored credentials or hook execution; review carefully before approving."
+  fi
+done < <(printf '%s\n' "$norm" | grep -Eo -- "$GIT_CFG_SEG" || true)
+
+# Archive extraction into sensitive system, home, or config directories
+# (tar -x, unzip, cpio -i): archives can plant files inside ~/.gemini, ~/.ssh,
+# /usr/local/bin, or /host/boot without naming them on the command line.
+# Listing/testing forms (tar -tf, unzip -l/-t/-v/-Z) stay silent.
+ARCH_SENSITIVE="([[:space:]](-C|--directory|-d)[=[:space:]]*${Q}(/${T}|/root(/|${T})|~(/|${T})|/etc(/|${T})|/usr(/|${T})|/(host/)?boot(/|${T})|[^[:space:];&|]*(\.gemini|\.ssh)(/|${T}))|[[:space:]](-P|--absolute-names)${T}|${B}cd[[:space:]]+${Q}(/${T}|/root(/|${T})|~(/|${T})|/etc(/|${T})|/usr(/|${T})|/(host/)?boot(/|${T})|[^[:space:];&|]*(\.gemini|\.ssh)(/|${T})))"
+if printf '%s\n' "$norm" | grep -Eq -- "$ARCH_SENSITIVE"; then
+  if printf '%s\n' "$norm" | grep -Eq -- "(${B}(bsdtar|tar)[[:space:]]+(([^;&|]*[[:space:]])?(-[[:alpha:]]*x[[:alpha:]]*|--extract|--get)|[[:alpha:]]*x[[:alpha:]]*)${T}|${B}cpio[[:space:]]+([^;&|]*[[:space:]])?(-[[:alpha:]]*i[[:alpha:]]*|--extract)${T})"; then
+    emit_ask "gemini-guard: extracts an archive into a sensitive home, system, or config directory. Archives can overwrite guardrails, SSH keys, or rules without naming them here; review the archive and destination before approving."
+  elif printf '%s\n' "$norm" | grep -Eq -- "${B}unzip${T}" && ! printf '%s\n' "$norm" | grep -Eq -- "${B}unzip[[:space:]]+([^;&|]*[[:space:]])?(-[[:alpha:]]*[lvtZ]|-h|--help)${T}"; then
+    emit_ask "gemini-guard: extracts a zip archive into a sensitive home, system, or config directory. Archives can overwrite guardrails, SSH keys, or rules without naming them here; review the archive and destination before approving."
+  fi
+fi
 
 # Flash drive check (only when mounted rw; more specific rules above win first).
 if printf '%s\n' "$norm" | grep -Eq -- "$FLASH_TOUCH" && [ "$("$SCRIPT_DIR/boot-mode")" = "rw" ]; then

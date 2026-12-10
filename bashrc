@@ -7,6 +7,9 @@
 # back in this shell.
 # Non-interactive shells (`bash -c`, the healthcheck) do not read this file.
 
+# Keep newly created files private (0600/0700) in interactive Console shells.
+umask 077
+
 # Where Docker is (guardian or raw socket), as everywhere in the container.
 # shellcheck source=docker-env
 . /usr/local/bin/docker-env
