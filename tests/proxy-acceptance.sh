@@ -49,7 +49,7 @@ cleanup() {
   raw rm -f "$GUARDIAN" "$TARGET" gum-acc-manager gum-acc-ca-mgr >/dev/null 2>&1
   raw volume rm gum-acc-vol >/dev/null 2>&1
   raw network rm gum-acc-net >/dev/null 2>&1
-  rm -rf "$SOCKDIR" "${CA_HOME:-}" "${CA_WS:-}" "${CA_BOOT:-}"
+  rm -rf "$SOCKDIR" "${CA_HOME:-}" "${CA_WS:-}" "${CA_BOOT:-}" 2>/dev/null || true
 }
 trap cleanup EXIT
 
@@ -397,10 +397,10 @@ if [ "${ca_pid:-0}" -gt 0 ]; then
 fi
 # Stop the guardian (named gum-acc-guardian, NOT default gemini-unraid-manager-guardian)
 # and confirm doctor reports 'guardian not reachable' with the real guardian name.
-if [ -r "$SOCKDIR/guardian.name" ] && [ "$(cat "$SOCKDIR/guardian.name")" = "$GUARDIAN" ]; then
-  pass "guardian recorded its actual container name ($GUARDIAN) in guardian.name"
+if [ "$(raw exec "$CA_MGR" cat /run/guardian/guardian.name 2>/dev/null || true)" = "$GUARDIAN" ]; then
+  pass "guardian recorded its actual container name ($GUARDIAN) in /run/guardian/guardian.name (0600)"
 else
-  fail "guardian.name missing or wrong: $(cat "$SOCKDIR/guardian.name" 2>/dev/null || echo missing)"
+  fail "guardian.name missing or wrong inside manager: $(raw exec "$CA_MGR" cat /run/guardian/guardian.name 2>&1 || true)"
 fi
 raw stop "$GUARDIAN" >/dev/null
 gdown_doc=$(raw exec "$CA_MGR" doctor --plain 2>&1 || true)
