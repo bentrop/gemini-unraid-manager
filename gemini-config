@@ -62,7 +62,7 @@ lock_settings() {
 
 unlock_settings() {
   if command -v flock >/dev/null 2>&1; then
-    exec 7>&- 2>/dev/null || true
+    exec 7>&- || true
   fi
 }
 
@@ -239,8 +239,28 @@ cmd_remove_allow() {
       fi ;;
   esac
   if ! jq -e --arg r "$rule" '((.permissions.allow // []) | index($r)) != null' "$AGY_SETTINGS" >/dev/null 2>&1; then
+    local inner close_matches
+    inner="${rule#*(}"
+    inner="${inner%)}"
+    close_matches=$(jq -r --arg q "$(printf '%s' "${inner:-$rule}" | tr '[:upper:]' '[:lower:]')" '
+      (.permissions.allow // []) | to_entries
+      | map(. as $e
+            | ($e.value | sub("^[^(]+\\("; "") | sub("\\)$"; "") | ascii_downcase) as $vin
+            | select(
+                ($vin | contains($q))
+                or ($q | contains($vin))
+                or (($q | split(" ")[0]) as $w | ($w | length) >= 2 and ($vin | contains($w)))
+              ))
+      | .[0:5][] | "  \(.key + 1)) \(.value)"
+    ' "$AGY_SETTINGS" 2>/dev/null || true)
     unlock_settings
     echo "Rule not found in permissions.allow: $rule" >&2
+    if [ -n "$close_matches" ]; then
+      echo "Closest matches:" >&2
+      printf '%s\n' "$close_matches" >&2
+    else
+      echo "Run 'gemini-config allow-list' to see current rules and their numbers." >&2
+    fi
     exit 1
   fi
   jq --arg r "$rule" '.permissions.allow = ((.permissions.allow // []) | map(select(. != $r)))' "$AGY_SETTINGS" > "$tmp"

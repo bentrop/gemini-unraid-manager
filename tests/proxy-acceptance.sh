@@ -395,6 +395,23 @@ if [ "${ca_pid:-0}" -gt 0 ]; then
     fail "guardian-watch reported diffs on clean CA manager: $wdiff"
   fi
 fi
+# Stop the guardian (named gum-acc-guardian, NOT default gemini-unraid-manager-guardian)
+# and confirm doctor reports 'guardian not reachable' with the real guardian name.
+if [ -r "$SOCKDIR/guardian.name" ] && [ "$(cat "$SOCKDIR/guardian.name")" = "$GUARDIAN" ]; then
+  pass "guardian recorded its actual container name ($GUARDIAN) in guardian.name"
+else
+  fail "guardian.name missing or wrong: $(cat "$SOCKDIR/guardian.name" 2>/dev/null || echo missing)"
+fi
+raw stop "$GUARDIAN" >/dev/null
+gdown_doc=$(raw exec "$CA_MGR" doctor --plain 2>&1 || true)
+if printf '%s\n' "$gdown_doc" | grep -q "guardian not reachable.*'$GUARDIAN'" \
+   && printf '%s\n' "$gdown_doc" | grep -q "Audit log: Docker logs only — guardian not reachable.*'$GUARDIAN'"; then
+  pass "doctor with guardian down names actual guardian ('$GUARDIAN') on Docker & Audit lines"
+else
+  fail "doctor with guardian down unexpected: $gdown_doc"
+fi
+raw start "$GUARDIAN" >/dev/null
+for _ in $(seq 30); do [ -S "$SOCKDIR/docker.sock" ] && [ -S "$SOCKDIR/audit.sock" ] && break; sleep 1; done
 raw rm -f "$CA_MGR" >/dev/null
 
 # With the raw socket mounted as well, the proxy is no boundary; say so.

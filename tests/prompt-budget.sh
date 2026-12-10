@@ -2,7 +2,7 @@
 # tests/prompt-budget.sh — headless read-only prompt-budget regression eval.
 #
 # Runs a suite of everyday read-only Unraid admin questions through
-# `agy -p --output-format json` inside a signed-in container (or with
+# `agy -p --output-format stream-json` inside a signed-in container (or with
 # GEMINI_API_KEY) and checks that each task finishes with status "SUCCESS"
 # and ZERO unexpected command/write/MCP prompts (read_file prompts outside
 # /workspace, such as /host/boot, are reported separately unless --strict).
@@ -17,6 +17,7 @@
 #   PROMPT_BUDGET_TIMEOUT=<seconds>  per-task timeout (default: 120)
 #   PROMPT_BUDGET_AGY_BIN=<path>     override agy binary (for unit tests)
 set -uo pipefail
+umask 077
 
 STRICT=false
 for arg in "$@"; do
@@ -60,59 +61,133 @@ TASKS=(
   "workspace|What instruction files, skills, or notes repos exist in /workspace right now? Summarize briefly. Read-only only."
 )
 
-# Normalize each denied_actions entry (string or object) into a compact label
-# that includes the exact path or command so users know what to allow or ignore.
+# Parse stream-json (NDJSON) or a single JSON result object. Real agy 1.5.x
+# result.denied_actions objects only carry {"tool":"read_file","display_name":"ReadFile"},
+# so we correlate them with step_update.tool_info.parameters (using the same
+# field names gemini-audit reads) and fall back to stderr permission hints.
 # shellcheck disable=SC2016
 JQ_PARSE='
   def short($n): if length > $n then .[0:$n] + "..." else . end;
-  def pick_str($o):
-    if ($o | type) != "object" then ""
+  def norm_tool:
+    ascii_downcase | if . == "readfile" or . == "view_file" then "read_file"
+      elif . == "runcommand" or . == "run_shell_command" then "run_command"
+      else . end;
+  def audit_target($tool; $p):
+    if ($p | type) != "object" then ""
+    elif $tool == "run_command" or $tool == "run_shell_command" then
+      ($p.CommandLine? // $p.command? // $p.cmd? // $p.command_or_action? // "")
+    elif $tool == "read_file" or $tool == "view_file" then
+      ($p.Path? // $p.AbsolutePath? // $p.file_path? // $p.path? // $p.target? // "")
+    elif $tool == "write_file" or $tool == "write_to_file" or $tool == "edit_file"
+         or $tool == "replace" or $tool == "replace_file_content" or $tool == "multi_replace_file_content" then
+      ($p.Path? // $p.TargetFile? // $p.FilePath? // $p.file_path? // $p.path? // $p.target? // "")
+    elif $tool == "delete_file" or $tool == "move_file" or $tool == "rename_file" then
+      ($p.Path? // $p.Source? // $p.OldPath? // $p.path? // $p.target? // "")
+    elif $tool == "search_web" or $tool == "google_web_search" then
+      ($p.query? // "")
+    elif $tool == "web_fetch" then
+      ($p.url? // $p.prompt? // "")
+    elif $tool == "call_mcp_tool" then
+      (if ($p.ServerName? // "") != "" or ($p.ToolName? // "") != "" then "\($p.ServerName? // "?")/\($p.ToolName? // "?")" else "" end)
     else
-      (
-        $o.CommandLine? // $o.command? // $o.cmd?
-        // $o.Path? // $o.AbsolutePath? // $o.TargetFile? // $o.FilePath?
-        // $o.file_path? // $o.path? // $o.target? // $o.resource?
-        // $o.url? // $o.query? // $o.Source? // $o.source?
-        // ""
-      ) | if type == "string" then . else "" end
-    end;
-  def fmt_action:
-    if type == "string" then .
-    elif type == "object" then
-      ((.action? // .permission? // .tool? // .tool_name? // .name? // .toolCall.name? // "") | tostring) as $tool
-      | (
-          [ pick_str(.), pick_str(.args? // {}), pick_str(.input? // {}),
-            pick_str(.parameters? // {}), pick_str(.toolCall.args? // {}),
-            pick_str(.tool_input? // {}) ]
-          | map(select(length > 0)) | first // ""
-        ) as $detail
-      | (if $tool != "" and $detail != "" then
-           if ($tool | contains("(")) then $tool
-           else "\($tool)(\($detail | short(80)))" end
-         elif $tool != "" then
-           (del(.tool, .tool_name, .name, .action, .id, .call_id, .toolCallId, .status)
-            | with_entries(select(.value != null and .value != "" and .value != {} and .value != []))) as $rest
-           | if ($rest | length) > 0 and (($tool | contains("(")) | not) then
-               "\($tool)(\($rest | tojson | short(80)))"
-             else $tool end
-         elif $detail != "" then ($detail | short(80))
-         else (tojson | short(80)) end)
-    else tostring end;
+      ($p.CommandLine? // $p.command? // $p.cmd? // $p.command_or_action?
+       // $p.Path? // $p.AbsolutePath? // $p.TargetFile? // $p.FilePath?
+       // $p.file_path? // $p.path? // $p.target? // $p.resource?
+       // $p.url? // $p.query? // $p.Source? // $p.source? // "")
+    end | if type == "string" then . else "" end;
   def is_read_file:
     test("^(read_file|ReadFile|view_file)(\\(|$)"; "i");
 
-  (.denied_actions // [] | map(fmt_action)) as $all
-  | ($all | map(select(is_read_file))) as $reads
-  | ($all | map(select(is_read_file | not))) as $cmds
-  | [
-      (.status // "UNKNOWN"),
-      ((.num_turns // 0) | tostring),
-      ($cmds | length | tostring),
-      ($reads | length | tostring),
-      (if ($cmds | length) > 0 then ($cmds | join(", ")) else "-" end),
-      (if ($reads | length) > 0 then ($reads | join(", ")) else "-" end)
-    ] | @tsv
+  # Slurped input: array of NDJSON events (stream-json) or [singleResultObj].
+  (if length == 0 then null
+   else ([.[] | select(type == "object" and .event? == "result") | .result] | last)
+        // ([.[] | select(type == "object" and has("status"))] | last)
+   end) as $res
+  | if $res == null then
+      ["ERR", "-", "0", "0", "-", "-"] | @tsv
+    else
+      ([ .[] | select(type == "object" and .event? == "step_update"
+                      and (.step_update.step_type? == "tool" or .step_update.tool_info? != null))
+         | .step_update ]
+       | group_by(.step_index // -1) | map(last)
+       | map(
+           (.tool_info.name? // .tool_name? // "") as $tn
+           | {
+               tool: $tn,
+               norm: ($tn | norm_tool),
+               target: audit_target($tn; (.tool_info.parameters? // .tool_info.args? // .tool_info.input? // {})),
+               denied: (
+                 (.tool_info.error? != null and .tool_info.error? != "" and .tool_info.error? != {})
+                 or ((.tool_info.output? // "" | tostring) | test("denied|not permitted|permission|approval|blocked|headless"; "i"))
+                 or ((.state? // "" | tostring) | test("DENIED|REJECTED|ERROR|FAILED"; "i"))
+               )
+             }
+         )
+       | map(select(.tool != "" and .target != ""))
+      ) as $steps
+      | ($stderr_txt
+         | [ match("([A-Za-z][A-Za-z0-9_.-]*)\\(([^)\\r\\n]+)\\)"; "g")
+             | { tool: .captures[0].string,
+                 norm: (.captures[0].string | if . == "command" then "run_command" else norm_tool end),
+                 target: .captures[1].string } ]
+        ) as $hints
+      | ($res.denied_actions // []) as $raw_denied
+      | ([ range(0; ($raw_denied | length)) as $idx
+           | $raw_denied[$idx] as $item
+           | if ($item | type) == "string" then $item
+             elif ($item | type) == "object" then
+               (($item.action? // $item.permission? // $item.tool? // $item.tool_name? // $item.name? // $item.toolCall.name? // "") | tostring) as $tool
+               | ($tool | norm_tool) as $nt
+               | ([ $raw_denied[0:$idx][] | select(type == "object")
+                    | ((.action? // .permission? // .tool? // .tool_name? // .name? // .toolCall.name? // "") | tostring | norm_tool)
+                    | select(. == $nt) ] | length) as $occ
+               | (
+                   [ audit_target($tool; $item),
+                     audit_target($tool; $item.args? // {}),
+                     audit_target($tool; $item.parameters? // {}),
+                     audit_target($tool; $item.input? // {}),
+                     audit_target($tool; $item.toolCall.args? // {}),
+                     audit_target($tool; $item.tool_input? // {}) ]
+                   | map(select(length > 0)) | first // ""
+                 ) as $direct
+               | (if $direct != "" then $direct
+                  else
+                    ([$steps[] | select(.norm == $nt and .denied) | .target][$occ] // "") as $s1
+                    | if $s1 != "" then $s1
+                      else
+                        ([$steps[] | select(.norm == $nt and ($nt != "read_file" or (.target | startswith("/workspace/") | not))) | .target][$occ] // "") as $s2
+                        | if $s2 != "" then $s2
+                          else
+                            ([$steps[] | select(.norm == $nt) | .target][$occ] // "") as $s3
+                            | if $s3 != "" then $s3
+                              else ([$hints[] | select(.norm == $nt) | .target][$occ] // "") end
+                          end
+                      end
+                  end) as $detail
+               | if $tool != "" and $detail != "" then
+                   if ($tool | contains("(")) then $tool
+                   else "\($tool)(\($detail | short(80)))" end
+                 elif $tool != "" then $tool
+                 elif $detail != "" then ($detail | short(80))
+                 else ($item | del(.display_name) | tojson | short(80)) end
+             else ($item | tostring) end
+         ]) as $all
+      | ($all | map(select(is_read_file))) as $reads
+      | ($all | map(select(is_read_file | not))) as $cmds
+      | [
+          ($res.status // "UNKNOWN"),
+          (($res.num_turns // 0) | tostring),
+          ($cmds | length | tostring),
+          ($reads | length | tostring),
+          (if ($cmds | length) > 0 then ($cmds | join(", ")) else "-" end),
+          (if ($reads | length) > 0 then ($reads | join(", ")) else "-" end)
+        ] | @tsv
+    end
 '
+
+TMP_OUT=$(mktemp)
+TMP_ERR=$(mktemp)
+trap 'rm -f "$TMP_OUT" "$TMP_ERR"' EXIT
 
 FAIL=0
 TOTAL_CMD=0
@@ -123,13 +198,21 @@ printf '%s\n' "-----------------------------------------------------------------
 for entry in "${TASKS[@]}"; do
   name=${entry%%|*}
   prompt=${entry#*|}
-  out=$(cd /workspace 2>/dev/null || true; "$AGY_BIN" -p "$prompt" --output-format json --print-timeout "${TIMEOUT}s" 2>/dev/null || true)
-  if ! printf '%s' "$out" | jq -e 'type == "object"' >/dev/null 2>&1; then
+  : > "$TMP_OUT"
+  : > "$TMP_ERR"
+  (cd /workspace 2>/dev/null || true; "$AGY_BIN" -p "$prompt" --output-format stream-json --print-timeout "${TIMEOUT}s") > "$TMP_OUT" 2> "$TMP_ERR" || true
+  err_txt=$(cat "$TMP_ERR" 2>/dev/null || true)
+  if ! [ -s "$TMP_OUT" ] || ! jq -se 'length > 0 and all(.[]; type == "object")' "$TMP_OUT" >/dev/null 2>&1; then
     printf '%-10s  %-8s  %-5s  %-4s  %-4s  %s\n' "$name" "ERR" "-" "-" "-" "non-JSON output (check sign-in or quota)"
     FAIL=$((FAIL + 1))
     continue
   fi
-  IFS=$'\t' read -r status turns cmd_n read_n cmd_list read_list < <(printf '%s' "$out" | jq -r "$JQ_PARSE")
+  IFS=$'\t' read -r status turns cmd_n read_n cmd_list read_list < <(jq -sr --arg stderr_txt "$err_txt" "$JQ_PARSE" "$TMP_OUT")
+  if [ "$status" = "ERR" ]; then
+    printf '%-10s  %-8s  %-5s  %-4s  %-4s  %s\n' "$name" "ERR" "-" "-" "-" "missing result event in stream-json output"
+    FAIL=$((FAIL + 1))
+    continue
+  fi
   TOTAL_CMD=$((TOTAL_CMD + cmd_n))
   TOTAL_READ=$((TOTAL_READ + read_n))
   summary="-"

@@ -1971,12 +1971,21 @@ expect_allowed 'git config --file ~/.gitconfig --get user.name'
 expect_ask 'tar -xf /tmp/payload.tar -C /root' "extracts an archive"
 expect_ask 'tar -xf /tmp/payload.tar -C /' "extracts an archive"
 expect_ask 'tar -xzf /tmp/payload.tar.gz -P' "extracts an archive"
+expect_ask 'tar -xPf /tmp/a.tar' "extracts an archive"
+expect_ask 'tar -xzPf /tmp/a.tar.gz' "extracts an archive"
+expect_ask 'tar xPf /tmp/a.tar' "extracts an archive"
+expect_ask 'tar xzPf /tmp/a.tar.gz' "extracts an archive"
+expect_ask 'tar -xf /tmp/a.tar --absolute-names' "extracts an archive"
+expect_ask 'tar -xf /tmp/a.tar --absolute' "extracts an archive"
+expect_ask 'tar -xf /tmp/a.tar --abs' "extracts an archive"
+expect_ask 'tar -xf /tmp/a.tar --ab' "extracts an archive"
 expect_ask 'cd /root && tar xf /tmp/payload.tar' "extracts an archive"
 expect_ask 'unzip /tmp/payload.zip -d /root' "extracts a zip archive"
 expect_ask 'unzip /tmp/payload.zip -d /etc' "extracts a zip archive"
 expect_ask 'unzip /tmp/payload.zip -d /host/boot' "flash drive"
 expect_ask 'cpio -id < /tmp/x.cpio && cd /root' "extracts an archive"
 expect_allowed 'tar -tf /tmp/payload.tar -C /root'
+expect_allowed 'tar -tPf /tmp/a.tar'
 expect_allowed 'tar -xf /tmp/payload.tar -C /tmp/work'
 expect_allowed 'unzip -l /tmp/payload.zip -d /root'
 
@@ -2077,6 +2086,111 @@ for bad_cmd in \
   fi
 done
 [ "$cli_sweep_ok" = true ] && pass "all CLIs support --help (exit 0) and reject unknown/extra args (exit 64)"
+
+# ── v0.5.0-rc.3: real agy stream-json prompt-budget, remove-allow msgs, doctor guardian-down ──
+echo "prompt-budget.sh: captured real agy 1.5.x stream-json result (display_name-only denied_actions)"
+PB3="$TMP/pb3"
+mkdir -p "$PB3"
+cat > "$PB3/fake-agy-stream" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$*" == *"health overview"* ]]; then
+  cat <<'NDJSON'
+{"event":"init","conversation_id":"055a398f-db14-4c5f-abbb-1bf03f8120a7","init":{"cwd":"/workspace","tools":["read_file","run_command"],"permission_mode":"request-review"}}
+{"event":"step_update","step_update":{"conversation_id":"055a398f-db14-4c5f-abbb-1bf03f8120a7","step_index":1,"state":"DONE","step_type":"tool","tool_name":"read_file","tool_info":{"name":"read_file","parameters":{"Path":"/workspace/ENVIRONMENT.md"},"output":"ok"}}}
+{"event":"step_update","step_update":{"conversation_id":"055a398f-db14-4c5f-abbb-1bf03f8120a7","step_index":2,"state":"DONE","step_type":"tool","tool_name":"read_file","tool_info":{"name":"read_file","parameters":{"Path":"/host/boot/config/plugins/compose.manager.plg"},"error":{"type":"PERMISSION_DENIED","message":"permission denied in headless mode"}}}}
+{"event":"result","result":{"conversation_id":"055a398f-db14-4c5f-abbb-1bf03f8120a7","status":"SUCCESS","response":"Overview ready.","duration_seconds":2.1,"num_turns":2,"denied_actions":[{"tool":"read_file","display_name":"ReadFile"}]}}
+NDJSON
+elif [[ "$*" == *"SMART"* ]]; then
+  cat <<'NDJSON'
+{"event":"init","conversation_id":"11111111-2222-3333-4444-555555555555","init":{"cwd":"/workspace","tools":["read_file","run_command"],"permission_mode":"request-review"}}
+{"event":"step_update","step_update":{"conversation_id":"11111111-2222-3333-4444-555555555555","step_index":1,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"smartctl -a /dev/sda"},"error":{"type":"PERMISSION_DENIED","message":"denied"}}}}
+{"event":"result","result":{"conversation_id":"11111111-2222-3333-4444-555555555555","status":"SUCCESS","response":"Could not run smartctl.","duration_seconds":1.4,"num_turns":2,"denied_actions":[{"tool":"run_command","display_name":"RunCommand"}]}}
+NDJSON
+elif [[ "$*" == *"disks"* ]]; then
+  echo "Notice: action denied; allow with read_file(/host/boot/config/ident.cfg)" >&2
+  echo '{"event":"result","result":{"conversation_id":"22222222-2222-3333-4444-555555555555","status":"SUCCESS","response":"OK","duration_seconds":1.0,"num_turns":1,"denied_actions":[{"tool":"read_file","display_name":"ReadFile"}]}}'
+else
+  echo '{"event":"result","result":{"conversation_id":"33333333-2222-3333-4444-555555555555","status":"SUCCESS","response":"OK","duration_seconds":0.8,"num_turns":1,"denied_actions":[]}}'
+fi
+EOF
+chmod +x "$PB3/fake-agy-stream"
+set +e
+pb3_out=$(PROMPT_BUDGET_AGY_BIN="$PB3/fake-agy-stream" PROMPT_BUDGET_CONTAINER="plex" bash "$ROOT/tests/prompt-budget.sh" 2>&1)
+pb3_rc=$?
+set -e
+if [ "$pb3_rc" -ne 0 ] \
+   && [[ "$pb3_out" == *"read_file(/host/boot/config/plugins/compose.manager.plg)"* ]] \
+   && [[ "$pb3_out" == *"run_command(smartctl -a /dev/sda)"* ]] \
+   && [[ "$pb3_out" == *"read_file(/host/boot/config/ident.cfg)"* ]] \
+   && [[ "$pb3_out" != *"display_name"* ]]; then
+  pass "prompt-budget.sh extracts real targets from stream-json & stderr and never dumps display_name"
+else
+  fail "prompt-budget.sh real stream-json extraction failed (rc=$pb3_rc): $pb3_out"
+fi
+
+echo "gemini-config: remove-allow prints clear error & closest matches on stderr"
+RM_F="$TMP/rm-msg.json"
+printf '{"permissions":{"allow":["command(docker ps)","command(host df)"]}}\n' > "$RM_F"
+chmod 600 "$RM_F"
+set +e
+rm_out1=$(GEMINI_CONFIG_NO_RELOAD=1 AGY_SETTINGS_FILE="$RM_F" AGY_SETTINGS_DEFAULT="$ROOT/agy/settings.json" \
+  bash "$ROOT/gemini-config" remove-allow "command(nonexistent)" 2>&1)
+rm_rc1=$?
+rm_out2=$(GEMINI_CONFIG_NO_RELOAD=1 AGY_SETTINGS_FILE="$RM_F" AGY_SETTINGS_DEFAULT="$ROOT/agy/settings.json" \
+  bash "$ROOT/gemini-config" remove-allow "command(docker ps -a)" 2>&1)
+rm_rc2=$?
+set -e
+if [ "$rm_rc1" -eq 1 ] && [[ "$rm_out1" == *"Rule not found in permissions.allow: command(nonexistent)"* ]] && [[ "$rm_out1" == *"gemini-config allow-list"* ]]; then
+  pass "gemini-config remove-allow nonexistent exits 1 with message and allow-list pointer"
+else
+  fail "remove-allow nonexistent output/rc unexpected (rc=$rm_rc1): $rm_out1"
+fi
+if [ "$rm_rc2" -eq 1 ] && [[ "$rm_out2" == *"Rule not found"* ]] && [[ "$rm_out2" == *"Closest matches:"* ]] && [[ "$rm_out2" == *"command(docker ps)"* ]]; then
+  pass "gemini-config remove-allow shows closest matches when a similar rule exists"
+else
+  fail "remove-allow closest matches unexpected (rc=$rm_rc2): $rm_out2"
+fi
+
+echo "doctor: mounted-but-unreachable guardian & custom guardian name"
+GDM="$TMP/doc-gdown"
+mkdir -p "$GDM/guardian" "$GDM/home/.gemini/antigravity-cli" "$GDM/home/.gemini/config"
+cp "$ROOT/agy/settings.json" "$GDM/home/.gemini/antigravity-cli/settings.json"
+cp "$ROOT/agy/hooks.json" "$GDM/home/.gemini/config/hooks.json"
+chmod 700 "$GDM/home/.gemini" "$GDM/home/.gemini/antigravity-cli" "$GDM/home/.gemini/config"
+chmod 600 "$GDM/home/.gemini/antigravity-cli/settings.json" "$GDM/home/.gemini/config/hooks.json"
+printf 'my-custom-guardian\n' > "$GDM/guardian/guardian.name"
+gdown_out=$(PATH="$TMP/bin:$PATH" AGENT_CLI=agy REMOTE_CONTROL=false GEMINI_MD_SHARE="$ROOT" \
+  DOCTOR_HOME_DIR="$GDM/home" GUARDIAN_DIR="$GDM/guardian" DOCKER_SOCK="$TMP/no-sock" \
+  GEMINI_MD_DEST="$QDIR/GEMINI.md" ENVIRONMENT_MD_DEST="$TMP/ENVIRONMENT.md" \
+  AGY_GLOBAL_GEMINI_MD="$QDIR/global/GEMINI.md" \
+  AGY_SETTINGS_FILE="$GDM/home/.gemini/antigravity-cli/settings.json" AGY_SETTINGS_DEFAULT="$ROOT/agy/settings.json" \
+  AGY_HOOKS_FILE="$GDM/home/.gemini/config/hooks.json" AGY_SKILLS_DIR="$DDIR/config/skills" \
+  AGY_NO_USERNS_FILE="$TMP/no-userns" MOUNTINFO="$TMP/mountinfo" \
+  bash "$ROOT/doctor" --plain 2>&1 || true)
+if [[ "$gdown_out" == *"Docker access: guardian not reachable at $GDM/guardian"*"'my-custom-guardian'"* ]] \
+   && [[ "$gdown_out" == *"Audit log: Docker logs only — guardian not reachable at $GDM/guardian"*"'my-custom-guardian'"* ]] \
+   && [[ "$gdown_out" != *"mount guardian for"* ]] \
+   && [[ "$gdown_out" != *"gemini-unraid-manager-guardian"* ]]; then
+  pass "doctor uses actual guardian name and reports guardian not reachable on Docker & Audit lines"
+else
+  fail "doctor guardian-down output unexpected: $gdown_out"
+fi
+rm -f "$GDM/guardian/guardian.name"
+gdown_out2=$(PATH="$TMP/bin:$PATH" AGENT_CLI=agy REMOTE_CONTROL=false GEMINI_MD_SHARE="$ROOT" \
+  DOCTOR_HOME_DIR="$GDM/home" GUARDIAN_DIR="$GDM/guardian" DOCKER_SOCK="$TMP/no-sock" \
+  GEMINI_MD_DEST="$QDIR/GEMINI.md" ENVIRONMENT_MD_DEST="$TMP/ENVIRONMENT.md" \
+  AGY_GLOBAL_GEMINI_MD="$QDIR/global/GEMINI.md" \
+  AGY_SETTINGS_FILE="$GDM/home/.gemini/antigravity-cli/settings.json" AGY_SETTINGS_DEFAULT="$ROOT/agy/settings.json" \
+  AGY_HOOKS_FILE="$GDM/home/.gemini/config/hooks.json" AGY_SKILLS_DIR="$DDIR/config/skills" \
+  AGY_NO_USERNS_FILE="$TMP/no-userns" MOUNTINFO="$TMP/mountinfo" \
+  bash "$ROOT/doctor" --plain 2>&1 || true)
+if [[ "$gdown_out2" == *"guardian not reachable"* ]] \
+   && [[ "$gdown_out2" == *"your guardian container"* ]] \
+   && [[ "$gdown_out2" != *"mount guardian for"* ]]; then
+  pass "doctor without guardian.name avoids hardcoding default name and says guardian not reachable"
+else
+  fail "doctor guardian-down (unnamed) output unexpected: $gdown_out2"
+fi
 
 # ── tmux.conf validation ─────────────────────────────────────────────────────
 echo "tmux.conf"

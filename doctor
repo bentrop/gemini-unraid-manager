@@ -151,13 +151,29 @@ if [ "$CI_MODE" = false ]; then
 fi
 
 # 3. Docker (with live socket liveness check) & Boot mode
+guardian_mounted=false
+guardian_reachable=false
+if [ -d "$GUARDIAN_DIR" ] || mountpoint -q "$GUARDIAN_DIR" 2>/dev/null; then
+  guardian_mounted=true
+fi
+guardian_name="${GUARDIAN_NAME:-}"
+if [ -z "$guardian_name" ] && [ -r "$GUARDIAN_DIR/guardian.name" ]; then
+  guardian_name=$(head -1 "$GUARDIAN_DIR/guardian.name" 2>/dev/null | tr -cd 'A-Za-z0-9_.-' || true)
+fi
+if [ -n "$guardian_name" ]; then
+  guardian_label="'$guardian_name'"
+else
+  guardian_label="your guardian container"
+fi
+
 dmode=$("$BIN_DIR/docker-mode" 2>/dev/null || echo none)
 case "$dmode" in
   proxy)
     if [ "$CI_MODE" = false ] && ! timeout 3 "$BIN_DIR/docker" version --format '{{.Server.Version}}' >/dev/null 2>&1; then
-      fail "Docker access: guardian socket present at ${DOCKER_HOST:-/run/guardian/docker.sock} but unresponsive (is gemini-unraid-manager-guardian running?)"
+      fail "Docker access: guardian not reachable — socket at ${DOCKER_HOST:-$GUARDIAN_DIR/docker.sock} did not answer (is ${guardian_label} running?)"
     else
-      ok "Docker access: guardian socket proxy (${DOCKER_HOST:-/run/guardian/docker.sock})"
+      guardian_reachable=true
+      ok "Docker access: guardian socket proxy (${DOCKER_HOST:-$GUARDIAN_DIR/docker.sock})"
     fi ;;
   full)
     if [ "$CI_MODE" = false ] && ! timeout 3 "$BIN_DIR/docker" version --format '{{.Server.Version}}' >/dev/null 2>&1; then
@@ -168,8 +184,10 @@ case "$dmode" in
   *)
     if [ "$CI_MODE" = true ]; then
       info "Docker access: none (expected in offline CI check)"
+    elif [ "$guardian_mounted" = true ]; then
+      warn "Docker access: guardian not reachable at $GUARDIAN_DIR — start ${guardian_label}"
     else
-      warn "Docker access: none — start gemini-unraid-manager-guardian or mount /var/run/docker.sock"
+      warn "Docker access: none — start ${guardian_label} and mount it at $GUARDIAN_DIR, or mount /var/run/docker.sock"
     fi ;;
 esac
 
@@ -347,8 +365,10 @@ if [ -f "$AGY_HOOKS" ]; then
       false|False|FALSE|no|off|0)
         info "Audit log: switched off (AUDIT_LOG=false)" ;;
       *)
-        if [ -S "$GUARDIAN_DIR/audit.sock" ]; then
+        if [ -S "$GUARDIAN_DIR/audit.sock" ] && { [ "$CI_MODE" = true ] || [ "$guardian_reachable" = true ]; }; then
           ok "Audit log: active (Docker logs + guardian/Unraid syslog via $GUARDIAN_DIR/audit.sock)"
+        elif [ "$guardian_mounted" = true ]; then
+          warn "Audit log: Docker logs only — guardian not reachable at $GUARDIAN_DIR (Unraid syslog paused until ${guardian_label} is running)"
         else
           ok "Audit log: active (Docker logs; mount guardian for tamper-evident Unraid syslog)"
         fi ;;

@@ -391,12 +391,18 @@ if printf '%s\n' "$norm" | grep -Eq -- "$FLASH_TOUCH" && [ "$("$SCRIPT_DIR/boot-
 fi
 
 # Archive extraction into sensitive system, home, or config directories
-# (tar -x, unzip, cpio -i): archives can plant files inside ~/.gemini, ~/.ssh,
-# /usr/local/bin, or /host/boot without naming them on the command line.
-# Listing/testing forms (tar -tf, unzip -l/-t/-v/-Z) stay silent.
-ARCH_SENSITIVE="([[:space:]](-C|--directory|-d)[=[:space:]]*${Q}(/${T}|/root(/|${T})|~(/|${T})|/etc(/|${T})|/usr(/|${T})|/(host/)?boot(/|${T})|[^[:space:];&|]*(\.gemini|\.ssh)(/|${T}))|[[:space:]](-P|--absolute-names)${T}|${B}cd[[:space:]]+${Q}(/${T}|/root(/|${T})|~(/|${T})|/etc(/|${T})|/usr(/|${T})|/(host/)?boot(/|${T})|[^[:space:];&|]*(\.gemini|\.ssh)(/|${T})))"
-if printf '%s\n' "$norm" | grep -Eq -- "$ARCH_SENSITIVE"; then
-  if printf '%s\n' "$norm" | grep -Eq -- "(${B}(bsdtar|tar)[[:space:]]+(([^;&|]*[[:space:]])?(-[[:alpha:]]*x[[:alpha:]]*|--extract|--get)|[[:alpha:]]*x[[:alpha:]]*)${T}|${B}cpio[[:space:]]+([^;&|]*[[:space:]])?(-[[:alpha:]]*i[[:alpha:]]*|--extract)${T})"; then
+# (tar -x, unzip, cpio -i), or tar extracting with absolute paths (-P, bundled
+# -xPf / xPf without dash, or --absolute-names and its GNU abbreviations):
+# archives can plant files inside ~/.gemini, ~/.ssh, /usr/local/bin, or
+# /host/boot without naming them on the command line. Listing/testing forms
+# (tar -tf, tar -tPf, unzip -l/-t/-v/-Z) stay silent.
+TAR_EXTRACT="${B}(bsdtar|tar)[[:space:]]+(([^;&|]*[[:space:]])?(-[[:alpha:]]*x[[:alpha:]]*|--extract|--get)|[[:alpha:]]*x[[:alpha:]]*)${T}"
+TAR_ABS="([[:space:]]-[[:alpha:]]*P[[:alpha:]]*${T}|${B}(bsdtar|tar)[[:space:]]+[[:alpha:]]*P[[:alpha:]]*${T}|[[:space:]]--ab(s(o(l(u(t(e(-(n(a(m(e(s)?)?)?)?)?)?)?)?)?)?)?)?${T})"
+ARCH_SENSITIVE="([[:space:]](-C|--directory|-d)[=[:space:]]*${Q}(/${T}|/root(/|${T})|~(/|${T})|/etc(/|${T})|/usr(/|${T})|/(host/)?boot(/|${T})|[^[:space:];&|]*(\.gemini|\.ssh)(/|${T}))|${B}cd[[:space:]]+${Q}(/${T}|/root(/|${T})|~(/|${T})|/etc(/|${T})|/usr(/|${T})|/(host/)?boot(/|${T})|[^[:space:];&|]*(\.gemini|\.ssh)(/|${T})))"
+if printf '%s\n' "$norm" | grep -Eq -- "$TAR_EXTRACT" && printf '%s\n' "$norm" | grep -Eq -- "$TAR_ABS"; then
+  emit_ask "gemini-guard: extracts an archive with absolute paths (tar -P / --absolute-names). Archives can overwrite guardrails, SSH keys, or rules anywhere on disk; review the archive contents before approving."
+elif printf '%s\n' "$norm" | grep -Eq -- "$ARCH_SENSITIVE"; then
+  if printf '%s\n' "$norm" | grep -Eq -- "(${TAR_EXTRACT}|${B}cpio[[:space:]]+([^;&|]*[[:space:]])?(-[[:alpha:]]*i[[:alpha:]]*|--extract)${T})"; then
     emit_ask "gemini-guard: extracts an archive into a sensitive home, system, or config directory. Archives can overwrite guardrails, SSH keys, or rules without naming them here; review the archive and destination before approving."
   elif printf '%s\n' "$norm" | grep -Eq -- "${B}unzip${T}" && ! printf '%s\n' "$norm" | grep -Eq -- "${B}unzip[[:space:]]+([^;&|]*[[:space:]])?(-[[:alpha:]]*[lvtZ]|-h|--help)${T}"; then
     emit_ask "gemini-guard: extracts a zip archive into a sensitive home, system, or config directory. Archives can overwrite guardrails, SSH keys, or rules without naming them here; review the archive and destination before approving."

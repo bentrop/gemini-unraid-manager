@@ -2,6 +2,15 @@
 
 All notable changes to `gemini-unraid-manager` are documented here.
 
+## 0.5.0-rc.3 (2026-12-10)
+
+Final release candidate (4 targeted soak-test fixes; promoted as-is to `v0.5.0` once the forum support thread URL is added).
+
+- **Guard (`tar` absolute paths):** `gemini-guard` now catches bundled `-P` flags (`tar -xPf`, `tar -xzPf`), dashless `tar xPf`, and GNU `--absolute-names` abbreviations (`--ab` through `--absolute-names`), while keeping `tar -tPf` silent.
+- **Prompt-budget target reporting (`tests/prompt-budget.sh`):** Switched headless runs to `--output-format stream-json` so denied actions correlate `result.denied_actions` (`{"tool":"read_file","display_name":"ReadFile"}`) with `step_update.tool_info.parameters` (same fields as `gemini-audit`) and `stderr` allow hints, printing real paths/commands and never dumping `display_name`.
+- **`gemini-config remove-allow` error output:** Fixed `unlock_settings()` (`exec 7>&- 2>/dev/null` had permanently silenced stderr for the rest of the script!) so `remove-allow` on a missing rule now prints `Rule not found`, closest matches (or a pointer to `gemini-config allow-list`), and exits `1` consistently.
+- **`doctor` guardian-down messaging:** `guardian` records its actual container name in `$GUARDIAN_DIR/guardian.name` (retained when stopped); when the guardian directory is mounted but unreachable, `doctor` now reports `guardian not reachable` and uses the actual guardian container name on both the Docker and Audit lines instead of hardcoding `gemini-unraid-manager-guardian` or saying `mount guardian`.
+
 ## 0.5.0-rc.2 (2026-12-10)
 
 Final release candidate ahead of `v0.5.0` and Unraid Community Applications submission.

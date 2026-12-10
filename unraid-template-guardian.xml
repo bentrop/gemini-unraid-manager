@@ -27,6 +27,9 @@ Install it before gemini-unraid-manager, enable Autostart, and keep it above gem
 **Disclaimer &amp; Credits**
 Unofficial community port of mygrexit/claude-unraid-manager (socket proxy idea and first version by drxen00). Not affiliated with or endorsed by Google LLC or Lime Technology (Unraid).</Overview>
   <Changes>
+### 0.5.0-rc.3
+- Record the guardian's actual container name in `/guardian/guardian.name` (retained when stopped) so `doctor` inside the manager names the right container if the guardian is down.
+
 ### 0.5.0-rc.2
 - Permissions &amp; reliability: set `umask 077` and atomic RAM state writes across all guardian helpers (`guardian`, `guardian-scan`, `guardian-audit`, `guardian-watch`), strict CLI argument validation, and end-to-end CA-template Guardian verification in CI.
 

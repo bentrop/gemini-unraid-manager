@@ -37,6 +37,12 @@ Remove the Guardian path and add a path `/var/run/docker.sock` -&gt; `/var/run/d
 **Disclaimer &amp; Credits**
 Unofficial community port of mygrexit/claude-unraid-manager (socket proxy idea and first version by drxen00). Needs a Google account (works with personal Google AI Pro/Ultra via `agy`), a Gemini API key, or Vertex AI credentials. Not affiliated with or endorsed by Google LLC or Lime Technology (Unraid). Uses custom community artwork. Provided under the MIT license; the author accepts no liability for data loss or misconfiguration.</Overview>
   <Changes>
+### 0.5.0-rc.3
+- Guard: catch bundled `tar -xPf` / dashless `tar xPf` and GNU `--absolute-names` abbreviations while keeping `tar -tPf` silent.
+- Prompt-budget eval: switch to `stream-json` so `doctor --prompt-budget` prints real denied file paths and commands (same fields as `gemini-audit`) instead of bare `display_name`.
+- `gemini-config remove-allow`: fixed `unlock_settings` silencing stderr; missing rules now exit 1 with a clear `Rule not found` message and closest matches / `allow-list` hint.
+- `doctor`: when the guardian mount is present but unreachable, report `guardian not reachable` on both Docker and Audit lines and use the actual guardian container name when known.
+
 ### 0.5.0-rc.2
 - File permissions hardening: set `umask 077` across all scripts, interactive Console shells, and spawned CLI sessions; added automatic startup permission repair (0600 sensitive files, 0700 dirs) with a single log notice when anything is tightened; added a `doctor` check flagging any group/world-writable sensitive files; made all config, backup, status, and guardian state writes atomic.
 - Guard hardening: `gemini-guard` now prompts on write forms of `git config` (`--global`, `--system`, `-f`/`--file`, `credential.*`, `core.hooksPath`/`sshCommand`/`fsmonitor`) while keeping `--get`/`--list`/`-l` silent, catches `~/` shell startup edits, and prompts on archive extraction (`tar -x`, `unzip`, `cpio -i`) into sensitive system/home/config paths.
