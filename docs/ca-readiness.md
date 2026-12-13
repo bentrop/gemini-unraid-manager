@@ -26,13 +26,13 @@ Tracking checklist for submitting `gemini-unraid-manager` and `gemini-unraid-man
 - [x] **Safe mounts & audit on by default:** `/boot` → `/host/boot:ro`, no user shares mounted, `AUDIT_LOG=true`, `toolPermission: "request-review"`, `gemini-guard` + `gemini-audit` active.
 - [x] **Resource limits set:** Manager capped at `6g` RAM / `2048` PIDs; guardian capped at `128m` RAM.
 - [x] **Latest verified CLIs on build & guarded Auto mode:** `@google/gemini-cli` (`latest`) and SHA-512-manifest-verified `agy` fetched cleanly on every build; `guardian-watch` handles in-memory `agy` self-updates cleanly without false tamper noise.
-- [ ] **Switch from `:beta` to `:latest` (after soak test):** Once the `v0.5.0-rc.4` soak test completes, follow [`docs/release-day-kit.md`](release-day-kit.md) to publish `v0.5.0`, update `<Repository>` in both templates from `:beta` to `:latest`, and remove `<Beta>true</Beta>`.
+- [x] **Switch from `:beta` to `:latest`:** Templates and `compose.yaml` point to `ghcr.io/bentrop/gemini-unraid-manager:latest`, `<Beta>true</Beta>` removed, published with `v0.5.0`.
 
-## 4. Real-world soak & verification before submitting at `ca.unraid.net`
+## 4. Real-world soak & verification before submitting at `ca.unraid.net` (`v0.6.0` target)
 
-- [ ] **Day-to-day soak test on Unraid** (`v0.5.0-rc.4`, raw-socket Auto mode + upgrade + normal usage).
+- [ ] **Day-to-day soak test on Unraid** (`v0.5.0`, raw-socket Auto mode + upgrade + normal usage).
 - [ ] **Guardian + manager fresh install via XML templates** (verify start order, `host-status`, `logs --grep`, `audit.sock` → Unraid syslog, `guardian-watch`, and `host` refusal).
 - [ ] **Guardian + manager via Compose Manager Plus** (`compose.yaml`).
 - [ ] **Storage variety check** (classic Unraid parity array / XFS / btrfs in addition to ZFS, if available).
 - [ ] **Both CLIs verified** (`AGENT_CLI=agy` + `AGENT_CLI=gemini`).
-- [ ] **Submit repository at [https://ca.unraid.net](https://ca.unraid.net)** and pass the automated portal validator.
+- [ ] **Publish `v0.6.0` and submit repository at [https://ca.unraid.net](https://ca.unraid.net)** and pass the automated portal validator.

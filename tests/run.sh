@@ -2203,6 +2203,7 @@ expect_ask 'rm -rf /workspace/my-notes' "recursively deletes"
 expect_ask 'rm --recursive --force /mnt/user/foo' "recursively deletes"
 expect_allowed 'rm -rf /tmp/gum-safe-build-dir'
 expect_ask 'chmod -R 777 /mnt/user/appdata' "recursively changes ownership or permissions"
+expect_ask 'chmod -R --reference=/tmp/ref /mnt/user/appdata /tmp/ok' "recursively changes ownership or permissions"
 expect_ask 'chown -R 99:100 /mnt/user/appdata' "recursively changes ownership or permissions"
 expect_allowed 'chmod -R 755 /tmp/gum-safe-build-dir'
 expect_ask 'docker logs plex | xargs touch' "xargs with a file-modifying command"
@@ -2373,8 +2374,9 @@ pb4_cmp=$(PROMPT_BUDGET_AGY_BIN="$PB4/fake-agy" AGY_SETTINGS_FILE="$PB4/settings
 pb4_cmp_rc=$?
 set -e
 if [ "$pb4_cmp_rc" -ne 0 ] && [[ "$pb4_cmp" == *"Comparison: default -> cmd=1, read=0 | auto -> cmd=0, read=0"* ]] \
-   && cmp -s "$PB4/settings.json" "$ROOT/agy/settings.json"; then
-  pass "prompt-budget.sh --compare-auto runs both modes and restores settings.json untouched"
+   && cmp -s "$PB4/settings.json" "$ROOT/agy/settings.json" \
+   && [ -z "$(compgen -G "$PB4/settings.json.eval*" || true)" ]; then
+  pass "prompt-budget.sh --compare-auto runs both modes and restores settings.json cleanly"
 else
   fail "prompt-budget.sh --compare-auto failed (rc=$pb4_cmp_rc): $pb4_cmp"
 fi
@@ -2386,15 +2388,51 @@ else
   pass "prompt-budget.sh --mode auto fails cleanly when sandbox != ok"
 fi
 
-echo "guardian-watch: opt/agy-install-only diffs stay calm noted lines"
-GW_AGY_A="$TMP/gw-agy-a/opt/agy-install"; GW_AGY_B="$TMP/gw-agy-b/opt/agy-install"
-mkdir -p "$GW_AGY_A" "$GW_AGY_B"
-printf 'v1\n' > "$GW_AGY_A/agy"; printf 'v2-updated-binary\n' > "$GW_AGY_B/agy"
-diff_agy=$(bash "$ROOT/guardian-watch" --compare "$TMP/gw-agy-a" "$TMP/gw-agy-b")
+echo "guardian-watch: opt/agy-install-only and combined benign diffs stay calm noted lines"
+GW_AGY_A="$TMP/gw-agy-a"; GW_AGY_B="$TMP/gw-agy-b"
+mkdir -p "$GW_AGY_A/opt/agy-install" "$GW_AGY_B/opt/agy-install" "$GW_AGY_A/etc" "$GW_AGY_B/etc" "$GW_AGY_A/usr/local/bin" "$GW_AGY_B/usr/local/bin"
+printf 'v1\n' > "$GW_AGY_A/opt/agy-install/agy"; printf 'v2-updated-binary\n' > "$GW_AGY_B/opt/agy-install/agy"
+diff_agy=$(bash "$ROOT/guardian-watch" --compare "$GW_AGY_A" "$GW_AGY_B")
 if [ -n "$diff_agy" ] && ! printf '%s\n' "$diff_agy" | grep -Evq '^(added|changed|removed) opt/agy-install(/|$)'; then
   pass "guardian-watch classifies opt/agy-install/-only changes cleanly for calm 'noted' logging"
 else
   fail "guardian-watch agy self-update classification failed: $diff_agy"
+fi
+printf 'c1\n' > "$GW_AGY_A/etc/ld.so.cache"; printf 'c2-longer\n' > "$GW_AGY_B/etc/ld.so.cache"
+diff_both=$(bash "$ROOT/guardian-watch" --compare "$GW_AGY_A" "$GW_AGY_B")
+if [ -n "$diff_both" ] && ! printf '%s\n' "$diff_both" | grep -Evq '^(changed etc/ld\.so\.cache$|(added|changed|removed) opt/agy-install(/|$))'; then
+  pass "guardian-watch classifies combined ld.so.cache + opt/agy-install changes as calm 'noted'"
+else
+  fail "guardian-watch combined benign classification failed: $diff_both"
+fi
+printf '#!/bin/bash\n' > "$GW_AGY_A/usr/local/bin/gemini-guard"; printf '#!/bin/bash\n#tamper\n' > "$GW_AGY_B/usr/local/bin/gemini-guard"
+diff_tamper=$(bash "$ROOT/guardian-watch" --compare "$GW_AGY_A" "$GW_AGY_B")
+if printf '%s\n' "$diff_tamper" | grep -Evq '^(changed etc/ld\.so\.cache$|(added|changed|removed) opt/agy-install(/|$))'; then
+  pass "guardian-watch still flags gemini-guard changes even alongside benign diffs"
+else
+  fail "guardian-watch failed to escalate mixed tamper diff: $diff_tamper"
+fi
+
+echo "healthcheck: SIGHUP reloading grace check"
+HC_TMP="$TMP/hc"; mkdir -p "$HC_TMP"
+printf 'reloading\n' > "$HC_TMP/rc.status"
+: > "$HC_TMP/rc.ready"
+cat > "$HC_TMP/ps-reloading" <<'EOF'
+100 agy --continue
+150 /usr/local/bin/agy-remote-daemon gemini-unraid-manager
+EOF
+cat > "$HC_TMP/ps-dead-daemon" <<'EOF'
+100 agy --continue
+EOF
+if HEALTHCHECK_SKIP_GUARDIAN=1 HEALTHCHECK_PS_FILE="$HC_TMP/ps-reloading" AGY_RC_READY_FILE="$HC_TMP/rc.ready" AGY_RC_STATUS_FILE="$HC_TMP/rc.status" AGY_BIN="$TMP/bin/fake-agy-stopped" bash "$ROOT/healthcheck"; then
+  pass "healthcheck stays healthy while agy-remote-daemon is reloading serve"
+else
+  fail "healthcheck failed during SIGHUP reload"
+fi
+if HEALTHCHECK_SKIP_GUARDIAN=1 HEALTHCHECK_PS_FILE="$HC_TMP/ps-dead-daemon" AGY_RC_READY_FILE="$HC_TMP/rc.ready" AGY_RC_STATUS_FILE="$HC_TMP/rc.status" AGY_BIN="$TMP/bin/fake-agy-stopped" bash "$ROOT/healthcheck"; then
+  fail "healthcheck should fail when both serve and agy-remote-daemon are dead"
+else
+  pass "healthcheck fails when agy-remote-daemon is missing during reload"
 fi
 
 # ── tmux.conf validation ─────────────────────────────────────────────────────

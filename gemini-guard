@@ -541,9 +541,13 @@ while IFS= read -r seg; do
   unsafe_rec=false
   seen_rec_arg=false
   skip_first_nonopt=false
-  # For chmod/chown, the first non-flag argument is the mode/owner, not a path.
+  # For chmod/chown, the first non-flag argument is the mode/owner unless --reference is used.
   case "$rec_op" in
-    chmod|chown) skip_first_nonopt=true ;;
+    chmod|chown)
+      case " $rest " in
+        *" --reference"*) ;;
+        *) skip_first_nonopt=true ;;
+      esac ;;
   esac
   for tok in $rest; do
     tok="${tok#\"}" ; tok="${tok%\"}"

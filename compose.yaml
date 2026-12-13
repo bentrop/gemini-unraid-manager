@@ -22,7 +22,7 @@
 
 services:
   gemini-unraid-manager-guardian:
-    image: ghcr.io/bentrop/gemini-unraid-manager:beta
+    image: ghcr.io/bentrop/gemini-unraid-manager:latest
     container_name: gemini-unraid-manager-guardian
     command: ["/usr/local/bin/guardian"]
     network_mode: none
@@ -44,7 +44,7 @@ services:
       - /var/run/gemini-guardian:/guardian:rw
 
   gemini-unraid-manager:
-    image: ghcr.io/bentrop/gemini-unraid-manager:beta
+    image: ghcr.io/bentrop/gemini-unraid-manager:latest
     # To build locally from a cloned repo instead of pulling from GHCR, comment out
     # `image:` above (on both services) and uncomment `build:`:
     # build:

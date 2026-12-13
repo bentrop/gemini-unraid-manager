@@ -46,8 +46,14 @@ fi
 #    the daemon itself to be alive too. (Before first sign-in, READY_FILE does
 #    not exist so a fresh container waiting for OAuth is not killed by autoheal.)
 READY_FILE="${AGY_RC_READY_FILE:-/run/agy-remote-daemon.ready}"
+RC_STATUS_FILE="${AGY_RC_STATUS_FILE:-/run/agy-remote-daemon.status}"
 if [ -f "$READY_FILE" ]; then
   if printf '%s\n' "$procs" | grep -qE '(^|[/[:space:]])agy remote-control serve'; then
+    exit 0
+  fi
+  # During a SIGHUP live reload, serve is restarted briefly while agy-remote-daemon stays alive.
+  if [ "$(head -1 "$RC_STATUS_FILE" 2>/dev/null || true)" = "reloading" ] \
+     && printf '%s\n' "$procs" | grep -qE '(^|[/[:space:]])agy-remote-daemon([[:space:]]|$)'; then
     exit 0
   fi
   out=$("${AGY_BIN:-agy}" remote-control status 2>&1) || exit 1

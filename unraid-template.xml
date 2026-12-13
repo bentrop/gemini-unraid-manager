@@ -1,8 +1,7 @@
 <?xml version="1.0"?>
 <Container version="2">
   <Name>gemini-unraid-manager</Name>
-  <Repository>ghcr.io/bentrop/gemini-unraid-manager:beta</Repository>
-  <Beta>true</Beta>
+  <Repository>ghcr.io/bentrop/gemini-unraid-manager:latest</Repository>
   <Registry>https://github.com/bentrop/gemini-unraid-manager/pkgs/container/gemini-unraid-manager</Registry>
   <Network>bridge</Network>
   <MyIP/>
@@ -38,6 +37,11 @@ To also enable Antigravity's `Auto` mode in raw-socket setups (fewer routine pro
 **Disclaimer &amp; Credits**
 Unofficial community port of mygrexit/claude-unraid-manager (socket proxy idea and first version by drxen00). Needs a Google account (works with personal Google AI Pro/Ultra via `agy`), a Gemini API key, or Vertex AI credentials. Not affiliated with or endorsed by Google LLC or Lime Technology (Unraid). Uses custom community artwork. Provided under the MIT license; the author accepts no liability for data loss or misconfiguration.</Overview>
   <Changes>
+### 0.5.0
+- **First stable `:latest` release** (supersedes all `0.5.0-rc.*` builds; Community Applications submission targeted for `0.6.0` after soaking `0.5.0`).
+- **Auto mode, sandbox probe &amp; safety parity:** Probes Linux user namespaces and sandbox `/proc` mounting at startup; keeps Guardian installs safely on `default` + `request-review` while enabling `Auto` mode when the sandbox passes (plus durable `/root/.gemini/.gum-agent-mode` persistence and fast read-only bypass for allowlisted external commands). Includes full `gemini-guard` hardening (redirects, credentials, `git config`, archives, `.bashrc` deny, `docker compose down`, recursive `rm -r`/`chmod -R`/`chown -R` outside `/tmp/` incl. `--reference`, destructive `git`, bulk container stop, `xargs` write verbs), `0600`/`0700` file permissions, tamper-evident Unraid syslog auditing, `doctor` (`9/9` guard self-tests, `--prompt-budget --compare-auto`), `gemini-config`, and latest verified CLI builds.
+- **Final polish fixes (`rc.4` -&gt; `0.5.0`):** Tightened `chmod -R --reference` guard handling, kept `healthcheck` green during Remote Control `SIGHUP` live reloads, quieted combined `ld.so.cache` + `opt/agy-install/` diffs in `guardian-watch`, and made `tests/prompt-budget.sh --compare-auto` snapshot/restore atomic on the same filesystem.
+
 ### 0.5.0-rc.4
 - **Support via GitHub Issues:** Support is handled via GitHub Issues (`https://github.com/bentrop/gemini-unraid-manager/issues`).
 - **Auto mode &amp; sandbox detection:** `entrypoint.sh` now probes both user namespaces and sandbox `/proc` mounting (`/run/agy-sandbox-status`). Behind **Guardian**, containers stay safely on `default` + `request-review` (keeping `/proc/sys` masked). When the sandbox passes (`ok`), `Auto` mode enables automatically with a persistent preference (`/root/.gemini/.gum-agent-mode`) and fast smart read-only bypass for `docker ps/logs`, `logs`, `host-status`, and allowlisted `host` commands (plus `command(host docker compose ls)` shipped in the allowlist). **Existing `rc.3` installs:** doing nothing keeps working as today; raw-socket users who want `Auto` mode add `--security-opt seccomp=unconfined --security-opt systempaths=unconfined` to **Extra Parameters** (or `compose.yaml`).

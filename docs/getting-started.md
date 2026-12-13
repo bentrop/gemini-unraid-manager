@@ -120,7 +120,7 @@ Restarting regenerates `/workspace/GEMINI.md` with the new paths while keeping e
 ## 8. Updating, switching CLIs, and removing
 
 - **Update:**
-  - **Compose Manager Plus:** click **Update Stack** (or **Compose Pull** → **Compose Up**). Clicking *Compose Up* alone reuses the old local `:beta` image.
+  - **Compose Manager Plus:** click **Update Stack** (or **Compose Pull** → **Compose Up**). Clicking *Compose Up* alone reuses the old local `:latest` image.
   - **XML templates:** click **Force Update** (or **Apply Update**) on both containers.
   - Login, history, and `## Custom` persist in appdata. Security policies refresh automatically; settings merge new defaults underneath your keys (preserving your `toolPermission` and allowlist).
 - **Switch between `agy` and `gemini`:** Change `AGENT_CLI` to `agy` or `gemini` and restart the stack/container.

@@ -1,46 +1,44 @@
-# Release-Day Kit (`v0.5.0` & Community Applications Submission)
+# Release & Community Applications Kit (`v0.6.0` CA Target)
 
-Everything needed on release day to publish `v0.5.0`, run a 5-minute post-release smoke test, and submit to Community Applications (**[https://ca.unraid.net](https://ca.unraid.net)**). Support is handled via GitHub Issues (**[https://github.com/bentrop/gemini-unraid-manager/issues](https://github.com/bentrop/gemini-unraid-manager/issues)**).
+`v0.5.0` is published on `:latest` (with `:beta` retired on templates and `compose.yaml`). Everything below prepares the **`v0.6.0`** milestone for Community Applications submission (**[https://ca.unraid.net](https://ca.unraid.net)**) once `v0.5.0` soak testing finishes. Support is handled via GitHub Issues (**[https://github.com/bentrop/gemini-unraid-manager/issues](https://github.com/bentrop/gemini-unraid-manager/issues)**).
 
 ---
 
-## 1. Exact Steps to Promote `v0.5.0-rc.4` → `v0.5.0`
+## 1. Exact Steps to Release `v0.6.0` for Community Applications
 
-After soaking `v0.5.0-rc.4`:
+After completing the soak items in [`docs/ca-readiness.md`](ca-readiness.md) on `v0.5.0`:
 
-1. **Update both templates in `templates/`:**
-   - In `templates/gemini-unraid-manager.xml` and `templates/gemini-unraid-manager-guardian.xml`:
-     - Change `<Repository>ghcr.io/bentrop/gemini-unraid-manager:beta</Repository>` → `<Repository>ghcr.io/bentrop/gemini-unraid-manager:latest</Repository>`.
-     - Delete the `<Beta>true</Beta>` line.
-     - Keep `<Support>https://github.com/bentrop/gemini-unraid-manager/issues</Support>`.
-     - Add a `### 0.5.0` heading at the top of `<Changes>`.
+1. **Confirm both templates in `templates/` (`v0.5.0` already switched them to `:latest`):**
+   - `<Repository>` stays `ghcr.io/bentrop/gemini-unraid-manager:latest` (no `<Beta>` tag).
+   - `<Support>` stays `https://github.com/bentrop/gemini-unraid-manager/issues`.
+   - Add a `### 0.6.0` heading at the top of `<Changes>`.
 2. **Sync root XML templates (CI enforces byte-identical copies):**
    ```bash
    cp templates/gemini-unraid-manager.xml unraid-template.xml
    cp templates/gemini-unraid-manager-guardian.xml unraid-template-guardian.xml
    ```
-3. **Update `CHANGELOG.md`:**
-   - Add `## [0.5.0] - YYYY-MM-DD` in `CHANGELOG.md`.
+3. **Update `CHANGELOG.md` and `docs/ca-readiness.md`:**
+   - Add `## 0.6.0 (YYYY-MM-DD)` in `CHANGELOG.md` and check off the soak items in `docs/ca-readiness.md`.
 4. **Commit, push `main`, and verify CI is 100% green BEFORE tagging:**
    ```bash
-   git add templates/ unraid-template.xml unraid-template-guardian.xml CHANGELOG.md
-   git commit -m "Release v0.5.0: switch CA templates to :latest"
+   git add templates/ unraid-template.xml unraid-template-guardian.xml CHANGELOG.md docs/ca-readiness.md
+   git commit -m "Release v0.6.0: Community Applications submission"
    git push origin main
    gh run watch -R bentrop/gemini-unraid-manager --exit-status
    ```
-5. **Tag and push `v0.5.0`:**
+5. **Tag and push `v0.6.0`:**
    ```bash
-   git tag -a v0.5.0 -m "v0.5.0: initial Community Applications release"
-   git push origin v0.5.0
+   git tag -a v0.6.0 -m "v0.6.0: initial Community Applications submission"
+   git push origin v0.6.0
    gh run watch -R bentrop/gemini-unraid-manager --exit-status
    ```
-   CI automatically publishes `ghcr.io/bentrop/gemini-unraid-manager:latest`, `:0.5.0`, `:0.5`, and creates the non-prerelease GitHub Release.
+   CI automatically publishes `ghcr.io/bentrop/gemini-unraid-manager:latest`, `:0.6.0`, `:0.6`, and creates the non-prerelease GitHub Release.
 
 ---
 
 ## 2. 5-Minute Post-Release Smoke Test
 
-Run this right after `v0.5.0` finishes publishing (before submitting at `ca.unraid.net`):
+Run this right after `v0.6.0` finishes publishing (before submitting at `ca.unraid.net`):
 
 1. **Fresh template pull:** Install `gemini-unraid-manager-guardian` (`:latest`) and `gemini-unraid-manager` (`:latest`) from the XML templates (into temporary appdata folders if testing next to an existing install).
 2. **Startup logs:** Confirm `gemini-unraid-manager-guardian` logs `Docker API filtered at /guardian/docker.sock...` and `gemini-unraid-manager` logs `Guardian proxy`, `Boot flash: ro`, and `Audit : on (Docker logs + guardian/Unraid syslog)`.

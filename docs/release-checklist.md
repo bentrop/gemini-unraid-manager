@@ -24,7 +24,6 @@ Run through this checklist before tagging any release (`vX.Y.Z`, `vX.Y.Z-rc.N`, 
 7. **Live verification on Unraid:**
    - Pull & recreate container(s), then run `docker exec gemini-unraid-manager doctor`.
    - Run `docker exec gemini-unraid-manager doctor --prompt-budget` to verify read-only tasks hit 0 unexpected command prompts.
-8. **Final step when graduating from `-rc` to stable for CA submission:**
-   - Confirm `<Support>` in both XML templates and `ca_profile.xml` point to `https://github.com/bentrop/gemini-unraid-manager/issues`.
-   - Change `<Repository>` from `:beta` to `:latest` and remove `<Beta>true</Beta>`.
-   - Publish stable tag (e.g. `v0.5.0` or `v1.0.0`) and submit at `https://ca.unraid.net`.
+8. **Final step when submitting a stable `:latest` release (`v0.6.0` CA target):**
+   - Confirm `<Support>` in both XML templates and `ca_profile.xml` point to `https://github.com/bentrop/gemini-unraid-manager/issues`, `<Repository>` uses `:latest`, and `<Beta>` is removed.
+   - Publish stable tag (e.g. `v0.6.0`) and submit at `https://ca.unraid.net`.

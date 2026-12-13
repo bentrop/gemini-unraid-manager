@@ -2,6 +2,17 @@
 
 All notable changes to `gemini-unraid-manager` are documented here.
 
+## 0.5.0 (2026-12-14)
+
+First stable `:latest` release (supersedes `v0.5.0-rc.1`–`rc.4`; Unraid Community Applications submission targeted for `v0.6.0`). Project support is handled via [GitHub Issues](https://github.com/bentrop/gemini-unraid-manager/issues).
+
+- **Bug fixes & hardening since `v0.5.0-rc.4`:**
+  - **`gemini-guard` (`chmod`/`chown -R --reference`):** Do not skip the first target argument when `--reference=` is passed to `chmod -R` / `chown -R`, so `chmod -R --reference=/tmp/ref /mnt/user/appdata` still triggers `force_ask`.
+  - **`tests/prompt-budget.sh`:** Keep the temporary `ORIG_SETTINGS` backup on the same filesystem as `settings.json` for true atomic restore across restarts/Interrupts, validate temporary JSON before overwriting, and guard against empty `jq` output on malformed streams.
+  - **`guardian-watch`:** Emit one calm `noted` line when `etc/ld.so.cache` and `opt/agy-install/` both change in the same scan instead of repeating tamper alerts.
+  - **`healthcheck`:** Stay healthy (`exit 0`) during `agy-remote-daemon`'s brief `SIGHUP` `reloading` window when `agy-remote-daemon` is alive.
+- **Templates & Compose switched to `:latest`:** Updated `templates/*.xml`, `unraid-template*.xml`, and `compose.yaml` from `:beta` to `:latest`, removed `<Beta>true</Beta>`, and targeted CA submission in `docs/ca-readiness.md` and `docs/release-day-kit.md` at `v0.6.0`.
+
 ## 0.5.0-rc.4 (2026-12-13)
 
 New release candidate (`v0.5.0-rc.3` was not promoted to `v0.5.0`). Project support stays on GitHub Issues (`https://github.com/bentrop/gemini-unraid-manager/issues`), with no Unraid Forums thread.

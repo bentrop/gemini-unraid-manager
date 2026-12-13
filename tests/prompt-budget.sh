@@ -252,13 +252,19 @@ set_temp_agent_mode() {
     return 0
   fi
   if [ "$HAS_ORIG_SETTINGS" = false ]; then
-    ORIG_SETTINGS=$(mktemp)
-    cp -f "$AGY_SETTINGS" "$ORIG_SETTINGS"
-    chmod 600 "$ORIG_SETTINGS" 2>/dev/null || true
-    HAS_ORIG_SETTINGS=true
+    ORIG_SETTINGS="${AGY_SETTINGS}.eval-orig.$$"
+    if cp -f "$AGY_SETTINGS" "$ORIG_SETTINGS" 2>/dev/null && [ -s "$ORIG_SETTINGS" ]; then
+      chmod 600 "$ORIG_SETTINGS" 2>/dev/null || true
+      HAS_ORIG_SETTINGS=true
+    else
+      rm -f "$ORIG_SETTINGS" 2>/dev/null || true
+      ORIG_SETTINGS=""
+      return 1
+    fi
   fi
   tmp="${AGY_SETTINGS}.eval.$$"
-  if jq --arg m "$raw" '.agentMode = $m' "$ORIG_SETTINGS" > "$tmp" 2>/dev/null && [ -s "$tmp" ]; then
+  if jq --arg m "$raw" '.agentMode = $m' "$ORIG_SETTINGS" > "$tmp" 2>/dev/null \
+     && [ -s "$tmp" ] && jq -e 'type == "object"' "$tmp" >/dev/null 2>&1; then
     chmod 600 "$tmp" 2>/dev/null || true
     mv -f "$tmp" "$AGY_SETTINGS"
   else
@@ -285,7 +291,12 @@ run_suite() {
       fail=$((fail + 1))
       continue
     fi
-    IFS=$'\t' read -r status turns cmd_n read_n cmd_list read_list < <(jq -sr --arg stderr_txt "$err_txt" "$JQ_PARSE" "$TMP_OUT")
+    status="" turns="" cmd_n="" read_n="" cmd_list="" read_list=""
+    IFS=$'\t' read -r status turns cmd_n read_n cmd_list read_list < <(jq -sr --arg stderr_txt "$err_txt" "$JQ_PARSE" "$TMP_OUT" 2>/dev/null || true)
+    status="${status:-ERR}"
+    turns="${turns:--}"
+    case "$cmd_n" in ''|*[!0-9]*) cmd_n=0 ;; esac
+    case "$read_n" in ''|*[!0-9]*) read_n=0 ;; esac
     if [ "$status" = "ERR" ]; then
       printf '%-10s  %-8s  %-5s  %-4s  %-4s  %s\n' "$name" "ERR" "-" "-" "-" "missing result event in stream-json output"
       fail=$((fail + 1))

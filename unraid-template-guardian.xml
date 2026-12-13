@@ -1,8 +1,7 @@
 <?xml version="1.0"?>
 <Container version="2">
   <Name>gemini-unraid-manager-guardian</Name>
-  <Repository>ghcr.io/bentrop/gemini-unraid-manager:beta</Repository>
-  <Beta>true</Beta>
+  <Repository>ghcr.io/bentrop/gemini-unraid-manager:latest</Repository>
   <Registry>https://github.com/bentrop/gemini-unraid-manager/pkgs/container/gemini-unraid-manager</Registry>
   <Network>none</Network>
   <MyIP/>
@@ -27,6 +26,10 @@ Install it before gemini-unraid-manager, enable Autostart, and keep it above gem
 **Disclaimer &amp; Credits**
 Unofficial community port of mygrexit/claude-unraid-manager (socket proxy idea and first version by drxen00). Not affiliated with or endorsed by Google LLC or Lime Technology (Unraid).</Overview>
   <Changes>
+### 0.5.0
+- **First stable `:latest` release** (update together with `gemini-unraid-manager`; Community Applications submission targeted for `0.6.0`).
+- **Watcher polish:** `guardian-watch` handles combined `etc/ld.so.cache` and in-memory `/opt/agy-install/` self-update diffs calmly with one `noted` audit line while still flagging real script/hook changes immediately.
+
 ### 0.5.0-rc.4
 - `guardian-watch`: treat changes limited to `/opt/agy-install/` (in-memory `agy` self-updates) cleanly as one calm `noted` audit line (matching `etc/ld.so.cache`) instead of repeated hourly tamper alerts.
 

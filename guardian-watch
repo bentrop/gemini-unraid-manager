@@ -131,13 +131,13 @@ while :; do
       last=$(cat "$STATE/$key.said" 2>/dev/null || echo 0)
       if [ "$diff" = "changed etc/ld.so.cache" ]; then
         [ "$diff" = "$before" ] || say "noted - container=$name :: the library cache (etc/ld.so.cache) changed, usually because a package was installed in the container; the audit and guard files themselves are unchanged"
-      elif printf '%s\n' "$diff" | grep -Evq '^(added|changed|removed) opt/agy-install(/|$)'; then
-        if [ "$diff" != "$before" ] || [ $(( now - last )) -ge 3600 ]; then
-          say "changed - container=$name :: files the audit log and the guard rely on differ from the image, so both may be off: $first"
-          printf '%s\n' "$now" > "$STATE/$key.said.tmp.$$" && mv -f "$STATE/$key.said.tmp.$$" "$STATE/$key.said"
-        fi
-      else
+      elif ! printf '%s\n' "$diff" | grep -Evq '^(added|changed|removed) opt/agy-install(/|$)'; then
         [ "$diff" = "$before" ] || say "noted - container=$name :: agy updated itself in-memory (opt/agy-install/); this resets to a fresh build on container recreate and does not alter the audit or guard files"
+      elif ! printf '%s\n' "$diff" | grep -Evq '^(changed etc/ld\.so\.cache$|(added|changed|removed) opt/agy-install(/|$))'; then
+        [ "$diff" = "$before" ] || say "noted - container=$name :: only etc/ld.so.cache and opt/agy-install/ changed; audit and guard files are unchanged"
+      elif [ "$diff" != "$before" ] || [ $(( now - last )) -ge 3600 ]; then
+        say "changed - container=$name :: files the audit log and the guard rely on differ from the image, so both may be off: $first"
+        printf '%s\n' "$now" > "$STATE/$key.said.tmp.$$" && mv -f "$STATE/$key.said.tmp.$$" "$STATE/$key.said"
       fi
       printf '%s' "$diff" > "$STATE/$key.tmp.$$" && mv -f "$STATE/$key.tmp.$$" "$STATE/$key"
     elif [ -n "$before" ]; then
