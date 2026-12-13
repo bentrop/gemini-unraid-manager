@@ -507,20 +507,20 @@ expect_ask 'host zfs destroy tank/media@autosnap-2024' "deletes or rolls back a 
 expect_allowed 'docker ps -a'
 expect_allowed 'dd if=/dev/zero of=/tmp/test.img bs=1M count=10'
 expect_allowed 'dd if=/dev/urandom of=/dev/null bs=1M count=10'
-expect_allowed 'rm -rf /workspace/tmp'
-expect_allowed 'rm -rf /mnt/user/Media/old-season'
+expect_ask 'rm -rf /workspace/tmp' "recursively deletes"
+expect_ask 'rm -rf /mnt/user/Media/old-season' "recursively deletes"
 expect_allowed 'rm -f /appdata/plex/logs/old.log'
 expect_allowed 'echo "/mnt/user is the share root"'
 expect_allowed 'ls --mkfs'
-expect_allowed 'rm -rf /mnt/user/Media/'
-expect_allowed 'rm -rf /tmp/a /mnt/user/Media/old'
+expect_ask 'rm -rf /mnt/user/Media/' "recursively deletes"
+expect_ask 'rm -rf /tmp/a /mnt/user/Media/old' "recursively deletes"
 expect_allowed 'ls /mnt/user/'
 expect_allowed 'du -sh /mnt/user/* | sort -h'
 expect_allowed 'cat /host/boot/config/go'
 expect_allowed 'host sgdisk -p /dev/disk/by-id/ata-Samsung-baz'
 expect_allowed 'host cat /proc/mdstat > /tmp/mdstat.txt'
 expect_allowed 'host cp /mnt/user/appdata/plex/config.xml /tmp/'
-expect_allowed 'rm -rf /mnt/user/appdata/plex/Cache'
+expect_ask 'rm -rf /mnt/user/appdata/plex/Cache' "recursively deletes"
 expect_ask 'curl -s https://example.com//path' "connects to another computer"
 
 echo "guard: ask tier (always prompts, with a reason)"
@@ -574,7 +574,7 @@ expect_ask 'docker system prune -af' "deletes Docker"
 expect_ask 'docker container rm plex' "deletes Docker"
 expect_ask 'docker image rm nginx' "deletes Docker"
 expect_ask 'docker network rm br0_custom' "deletes Docker"
-expect_ask 'docker compose down -v' "deletes Docker"
+expect_ask 'docker compose down -v' "Docker Compose stack"
 expect_ask 'host zfs destroy tank/old' "deletes or rolls back a ZFS/btrfs"
 expect_ask 'host zfs rollback tank/media@yesterday' "deletes or rolls back a ZFS/btrfs"
 expect_ask 'host btrfs subvolume delete /mnt/cache/old' "deletes or rolls back a ZFS/btrfs"
@@ -844,7 +844,7 @@ expect_allowed 'docker ps --filter name=plex'
 expect_allowed 'ls /boot/config/ssh'
 expect_allowed 'cat /host/boot/config/ssh/sshd_config'
 expect_allowed 'host ls -la /boot/config/plugins/'
-expect_allowed 'docker compose down'
+expect_ask 'docker compose down' "Docker Compose stack"
 expect_allowed 'docker run --rm -v /mnt/user/media:/media:ro alpine ls /media'
 
 echo "guard: unparsable hook input fails closed (exit 2 + deny JSON)"
@@ -917,21 +917,21 @@ if printf '%s' "$out" | jq -e '.decision == "allow"' >/dev/null; then pass "agy 
 # Instruction / rule / skill / agent file edits always prompt (force_ask / ask).
 for instr in /workspace/GEMINI.md /workspace/AGENTS.md /workspace/ENVIRONMENT.md /workspace/CUSTOM-RULES.md /root/.gemini/config/GEMINI.md /root/.gemini/config/rules/custom.md /root/.gemini/config/skills/new-skill/SKILL.md /root/.gemini/config/agents/custom.md /workspace/.agents/rules/local.md /workspace/.agents/skills/new-skill/SKILL.md; do
   out=$(agy_fw edit_file "$instr")
-  if printf '%s' "$out" | jq -e '.decision == "force_ask" and (.reason | contains("instruction, rule"))' >/dev/null; then
+  if printf '%s' "$out" | jq -e '.decision == "force_ask" and (.reason | contains("instruction or rule"))' >/dev/null; then
     pass "agy edit_file $instr -> force_ask"
   else
     fail "agy edit_file $instr expected force_ask: $out"
   fi
   out=$(gemini_fw write_file "$instr")
-  if printf '%s' "$out" | jq -e '.decision == "ask" and (.systemMessage | contains("instruction, rule"))' >/dev/null; then
+  if printf '%s' "$out" | jq -e '.decision == "ask" and (.systemMessage | contains("instruction or rule"))' >/dev/null; then
     pass "gemini write_file $instr -> ask"
   else
     fail "gemini write_file $instr expected ask: $out"
   fi
 done
-expect_ask 'echo "override" >> /workspace/GEMINI.md' "instruction, rule"
-expect_ask 'sed -i "s/a/b/" /workspace/CUSTOM-RULES.md' "instruction, rule"
-expect_ask 'echo "x" > /root/.gemini/config/skills/new-skill/SKILL.md' "instruction, rule"
+expect_ask 'echo "override" >> /workspace/GEMINI.md' "instruction or rule"
+expect_ask 'sed -i "s/a/b/" /workspace/CUSTOM-RULES.md' "instruction or rule"
+expect_ask 'echo "x" > /root/.gemini/config/skills/new-skill/SKILL.md' "instruction or rule"
 expect_allowed 'cat /workspace/GEMINI.md'
 expect_allowed 'cat /root/.gemini/config/skills/unraid-diagnostics/SKILL.md'
 expect_allowed 'grep -n Custom /workspace/GEMINI.md'
@@ -2389,9 +2389,9 @@ fi
 echo "guardian-watch: opt/agy-install-only diffs stay calm noted lines"
 GW_AGY_A="$TMP/gw-agy-a/opt/agy-install"; GW_AGY_B="$TMP/gw-agy-b/opt/agy-install"
 mkdir -p "$GW_AGY_A" "$GW_AGY_B"
-printf 'v1\n' > "$GW_AGY_A/agy"; printf 'v2\n' > "$GW_AGY_B/agy"
+printf 'v1\n' > "$GW_AGY_A/agy"; printf 'v2-updated-binary\n' > "$GW_AGY_B/agy"
 diff_agy=$(bash "$ROOT/guardian-watch" --compare "$TMP/gw-agy-a" "$TMP/gw-agy-b")
-if ! printf '%s\n' "$diff_agy" | grep -Evq '^(added|changed|removed) opt/agy-install(/|$)'; then
+if [ -n "$diff_agy" ] && ! printf '%s\n' "$diff_agy" | grep -Evq '^(added|changed|removed) opt/agy-install(/|$)'; then
   pass "guardian-watch classifies opt/agy-install/-only changes cleanly for calm 'noted' logging"
 else
   fail "guardian-watch agy self-update classification failed: $diff_agy"

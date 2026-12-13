@@ -230,7 +230,7 @@ case "$tool" in
       done
       for cand in "$lex_path" "$norm_path"; do
         if [ -z "$ask_reason" ] && { printf '%s\n' "$cand" | grep -Eq -- "$INSTR_PATH_RE" || matches_extra_protected "$cand"; }; then
-          ask_reason="gemini-guard: edits this agent's own instruction, rule, or shell startup file ($cand). Review the change carefully before approving."
+          ask_reason="gemini-guard: edits this agent's own instruction or rule file ($cand). Review the change carefully before approving."
         fi
       done
     done
