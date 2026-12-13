@@ -229,6 +229,7 @@ TMP_ERR=$(mktemp)
 ORIG_SETTINGS=""
 HAS_ORIG_SETTINGS=false
 
+# shellcheck disable=SC2329 # invoked via trap cleanup EXIT
 cleanup() {
   if [ "$HAS_ORIG_SETTINGS" = true ] && [ -n "$ORIG_SETTINGS" ] && [ -f "$ORIG_SETTINGS" ]; then
     chmod 600 "$ORIG_SETTINGS" 2>/dev/null || true

@@ -15,14 +15,13 @@ umask 077
 CI_MODE=false
 PLAIN=false
 RUN_EVAL=false
-STRICT_EVAL=false
 EVAL_ARGS=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --ci)            CI_MODE=true ;;
     --plain)         PLAIN=true ;;
     --prompt-budget) RUN_EVAL=true ;;
-    --strict)        STRICT_EVAL=true; EVAL_ARGS+=(--strict) ;;
+    --strict)        EVAL_ARGS+=(--strict) ;;
     --compare-auto)  EVAL_ARGS+=(--compare-auto) ;;
     --mode)
       if [ $# -lt 2 ] || [ -z "$2" ]; then
@@ -529,9 +528,11 @@ printf 'ok\n' > "$ok_sb_tmp"
 out_ro=$(printf '%s' '{"hookEventName":"PreToolUse","toolCall":{"id":"d9a","name":"run_command","args":{"CommandLine":"docker ps"}}}' | AGY_SANDBOX_STATUS_FILE="$ok_sb_tmp" AGY_NO_USERNS_FILE="/tmp/.gum-none-$$" "$GUARD_BIN" --selftest 2>/dev/null || true)
 out_rw=$(printf '%s' '{"hookEventName":"PreToolUse","toolCall":{"id":"d9b","name":"run_command","args":{"CommandLine":"docker restart plex"}}}' | AGY_SANDBOX_STATUS_FILE="$ok_sb_tmp" AGY_NO_USERNS_FILE="/tmp/.gum-none-$$" "$GUARD_BIN" --selftest 2>/dev/null || true)
 rm -f "$ok_sb_tmp"
-printf '%s' "$out_ro" | jq -e '.decision == "allow" and .overwrite.BypassSandbox == true' >/dev/null 2>&1 \
-  && printf '%s' "$out_rw" | jq -e '.decision == "allow" and (has("overwrite") | not)' >/dev/null 2>&1 \
-  || { fail "gemini-guard self-test: Auto smart BypassSandbox routing failed (ro=$out_ro rw=$out_rw)"; guard_ok=false; }
+if ! (printf '%s' "$out_ro" | jq -e '.decision == "allow" and .overwrite.BypassSandbox == true' >/dev/null 2>&1 \
+   && printf '%s' "$out_rw" | jq -e '.decision == "allow" and (has("overwrite") | not)' >/dev/null 2>&1); then
+  fail "gemini-guard self-test: Auto smart BypassSandbox routing failed (ro=$out_ro rw=$out_rw)"
+  guard_ok=false
+fi
 
 [ "$guard_ok" = true ] && ok "gemini-guard dry-run self-test: 9/9 checks passed (deny, force_ask, rules, fail-safe, redirect, creds, shellrc, allow, auto-bypass)"
 
