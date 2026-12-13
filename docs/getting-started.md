@@ -60,6 +60,7 @@ Gemini Unraid Manager is running (CLI: agy).
   Remote  : https://antigravity.google.com  (instance: 'gemini-unraid-manager')
   Console : Unraid Docker tab -> Console  (or: docker exec -it gemini-unraid-manager bash)
   Access  : Guardian proxy (/run/guardian/docker.sock)  |  Boot flash: ro
+  Mode    : default  |  Sandbox: blocked (userns blocked)
   Audit   : on (Docker logs + guardian/Unraid syslog)
   Login: Antigravity CLI (agy) — open Console to complete Google sign-in once (or set GEMINI_API_KEY).
   Next    : 1) Docker tab -> Console -> open the sign-in URL -> paste the code
@@ -95,7 +96,7 @@ Good first prompts (the agent already has `/workspace/GEMINI.md`):
 - *"Which containers are not running, and why?"*
 - *"Run `host-status` and check my pool and SMART health."* *(Note: `host-status` wakes spun-down disks.)*
 
-Read-only commands (`docker ps`, `logs <container> --grep error -i`, `host-status`, …) run smoothly under `request-review`. Any modifying or risky action pauses for your approval — the agent explains in 1–2 plain-English sentences what will change before the prompt appears, and `gemini-guard` adds an explicit warning on risky actions (and blocks catastrophic operations & guardrail/audit edits outright). See [security.md](security.md#testing-gemini-guard-safely) for a 30-second self-test.
+Read-only commands (`docker ps`, `logs <container> --grep error -i`, `host-status`, …) run smoothly under `request-review` (Guardian installs stay on `default` unsandboxed mode to protect `/proc/sys`; raw-socket installs that opt into `--security-opt seccomp=unconfined --security-opt systempaths=unconfined` automatically switch to `Auto` mode with fast read-only bypass). Any modifying or risky action pauses for your approval — the agent explains in 1–2 plain-English sentences what will change before the prompt appears, and `gemini-guard` adds an explicit warning on risky actions (and blocks catastrophic operations, `.bashrc` edits, & guardrail/audit edits outright). See [security.md](security.md#testing-gemini-guard-safely) for a 30-second self-test.
 
 ### Understanding Approval Prompts
 

@@ -15,8 +15,8 @@ Ported from [mygrexit/claude-unraid-manager](https://github.com/mygrexit/claude-
 ## Safety Model in 5 Lines
 
 1. **Guardian by default:** `gemini-unraid-manager-guardian` holds the Docker socket and only permits container list, logs, stats, top, start, stop, restart, and a fixed read-only `host-status` scan (`exec`, `create`, `rm`, and `inspect` are refused outside the container).
-2. **Read-only & private defaults:** `/boot` is mounted read-only (`/host/boot:ro`), no user shares are mounted, sensitive config/credential files under `/root` are kept `0600`/`0700`, and `agy` runs in `request-review` mode.
-3. **Hard guardrails (`gemini-guard`):** Blocks disk formatting, wipes, new partition tables, mount-root deletion, and guardrail/audit tampering; forces an explicit approval prompt on output redirections to files, credential/SSH/`git config` edits, archive extractions into sensitive paths, plugins, SMART changes, network tools, and edits to its own rules.
+2. **Read-only & private defaults:** `/boot` is mounted read-only (`/host/boot:ro`), no user shares are mounted, sensitive config/credential files under `/root` are kept `0600`/`0700`, and `agy` runs in `request-review` (`default` behind Guardian to keep `/proc/sys` confined, or `auto` when the terminal sandbox probe passes).
+3. **Hard guardrails (`gemini-guard`):** Blocks disk formatting, wipes, new partition tables, mount-root deletion, `.bashrc`/`.profile` edits, and guardrail/audit tampering; forces an explicit approval prompt on output redirections to files, recursive `rm` outside `/tmp`, `docker compose down`, destructive `git`, credential/SSH/`git config` edits, archive extractions into sensitive paths, plugins, SMART changes, network tools, and edits to its own rules.
 4. **Tamper-evident audit log (`gemini-audit`):** Every tool call logs one secret-redacted line to Docker Logs — and, behind the guardian, to the guardian's log and the **Unraid syslog**, paired with a 60-second integrity watcher (`guardian-watch`).
 5. **Opt-in full access:** Mounting `/var/run/docker.sock` directly unlocks `host ...` commands and full Docker access, which is **root-equivalent on the host** (guardrails reduce accidents, not a security boundary).
 
@@ -65,7 +65,7 @@ Detach (`Ctrl-b` `d`) anytime to run **`doctor`** (full health & guard check) or
 ## Switching Guardian ↔ Full Access (Raw Docker Socket)
 
 - **Switch to Guardian (safer default):** Install/start `gemini-unraid-manager-guardian`, remove `/var/run/docker.sock` from `gemini-unraid-manager`, and mount `/var/run/gemini-guardian` → `/run/guardian` (read-only).
-- **Switch to Full Access (raw socket, root-equivalent):** Remove the guardian service/mount and mount `/var/run/docker.sock` → `/var/run/docker.sock` (read/write). Existing raw-socket installs stay in full-access mode automatically across upgrades.
+- **Switch to Full Access (raw socket, root-equivalent):** Remove the guardian service/mount and mount `/var/run/docker.sock` → `/var/run/docker.sock` (read/write). Existing raw-socket installs stay in full-access mode automatically across upgrades. To also enable `agy` Auto mode in raw-socket mode, add `--security-opt seccomp=unconfined --security-opt systempaths=unconfined` (or `security_opt` in `compose.yaml`); leave those off behind Guardian so host `/proc/sys` stays masked (see [docs/security.md](docs/security.md#terminal-sandbox-auto-mode--guardian-boundary)).
 
 ---
 
@@ -90,7 +90,7 @@ Detach (`Ctrl-b` `d`) anytime to run **`doctor`** (full health & guard check) or
 - **[docs/usage.md](docs/usage.md)** — Remote Control modes, `gemini-unraid` host shortcut, detached-shell commands (`doctor`, `gemini-config`, `logs --grep`, `host-status`), `AGENT_CLI=agy|gemini`, environment variables, local builds
 - **[docs/security.md](docs/security.md)** — guardian proxy rules, `gemini-audit` & `guardian-watch`, `agy` permission modes, `gemini-guard` tiers & safe self-test
 - **[CHANGELOG.md](CHANGELOG.md)** — version-by-version release history
-- **[docs/ca-readiness.md](docs/ca-readiness.md)**, **[docs/release-checklist.md](docs/release-checklist.md)** & **[docs/release-day-kit.md](docs/release-day-kit.md)** — Community Applications checklist, release process & forum-thread / launch kit
+- **[docs/ca-readiness.md](docs/ca-readiness.md)**, **[docs/release-checklist.md](docs/release-checklist.md)** & **[docs/release-day-kit.md](docs/release-day-kit.md)** — Community Applications checklist, release process & launch kit (support via [GitHub Issues](https://github.com/bentrop/gemini-unraid-manager/issues))
 
 ---
 

@@ -9,14 +9,13 @@ FROM ghcr.io/wollomatic/socket-proxy:1.14.0@sha256:b9e5b7e320287ea329229c9cbe9c2
 # Node.js is included for @google/gemini-cli and also enables `npx`-based MCP servers.
 FROM node:22-bookworm-slim
 
-# Pinned CLI versions for reproducible builds (see docs/release-checklist.md to bump):
-#   npm view @google/gemini-cli version
-#   curl -fsSL https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json
-# Pass --build-arg AGY_URL="" to fetch the latest agy via install.sh instead.
-ARG GEMINI_CLI_VERSION=0.73.0
-ARG AGY_VERSION=1.5.28
-ARG AGY_URL=https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/linux-x64/cli_linux_x64.tar.gz
-ARG AGY_SHA512=011437903a2f6ecd91e7ad84730a8601429ae143efdbd3ffe1878147674bd5d083a692d6af5324dd85bb81806d7e78deacf0b97b2cb24e5a75711699597ebc11
+# CLI versions default to latest at image build time (verified via SHA-512
+# manifest for agy); override with --build-arg GEMINI_CLI_VERSION=... or
+# AGY_URL=... / AGY_SHA512=... if a build ever needs a specific version.
+ARG GEMINI_CLI_VERSION=latest
+ARG AGY_MANIFEST_URL=https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json
+ARG AGY_URL=""
+ARG AGY_SHA512=""
 
 # Docker CLI only (Debian's docker.io would pull in dockerd, containerd, runc).
 # The real CLI sits behind a small wrapper (docker-wrapper → /usr/local/bin/docker)
@@ -29,25 +28,31 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       ripgrep jq procps socat unzip xz-utils qrencode \
     && apt-get clean && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
 
-# Install pinned Gemini CLI (@google/gemini-cli) and clear npm caches.
+# Install Gemini CLI (@google/gemini-cli) and clear npm caches.
 RUN npm install -g --no-audit --no-fund "@google/gemini-cli@${GEMINI_CLI_VERSION}" \
     && npm cache clean --force \
     && rm -rf /root/.npm /tmp/* \
     && gemini --version
 
-# Install pinned, SHA-512-verified Antigravity CLI (agy) into /opt/agy-install
+# Install SHA-512-verified Antigravity CLI (agy) into /opt/agy-install
 # (outside /root, which Unraid bind-mounts at runtime) and link /usr/local/bin/agy.
+# Reads the official linux_amd64 manifest by default so each image build gets
+# the latest release with cryptographic checksum verification.
 RUN mkdir -p /opt/agy-install/.local/bin \
-    && if [ -n "$AGY_URL" ]; then \
-         curl -fsSL -o /tmp/agy.tar.gz "$AGY_URL" \
-         && if [ -n "$AGY_SHA512" ]; then echo "${AGY_SHA512}  /tmp/agy.tar.gz" | sha512sum -c -; fi \
-         && tar -xzf /tmp/agy.tar.gz -C /tmp antigravity \
-         && install -m 0755 /tmp/antigravity /opt/agy-install/.local/bin/agy \
-         && rm -f /tmp/agy.tar.gz /tmp/antigravity; \
-       else \
-         curl -fsSL https://antigravity.google/cli/install.sh | HOME=/opt/agy-install bash \
-         && rm -rf /opt/agy-install/.cache; \
+    && url="$AGY_URL" \
+    && sha="$AGY_SHA512" \
+    && if [ -z "$url" ]; then \
+         curl -fsSL -o /tmp/agy-manifest.json "$AGY_MANIFEST_URL" \
+         && url=$(jq -r '.url' /tmp/agy-manifest.json) \
+         && sha="${sha:-$(jq -r '.sha512' /tmp/agy-manifest.json)}" \
+         && rm -f /tmp/agy-manifest.json; \
        fi \
+    && test -n "$url" && test -n "$sha" \
+    && curl -fsSL -o /tmp/agy.tar.gz "$url" \
+    && echo "${sha}  /tmp/agy.tar.gz" | sha512sum -c - \
+    && tar -xzf /tmp/agy.tar.gz -C /tmp antigravity \
+    && install -m 0755 /tmp/antigravity /opt/agy-install/.local/bin/agy \
+    && rm -f /tmp/agy.tar.gz /tmp/antigravity \
     && AGY_BIN=$(find /opt/agy-install \( -type f -o -type l \) -name agy | head -1) \
     && test -n "$AGY_BIN" \
     && AGY_REAL=$(readlink -f "$AGY_BIN") \
@@ -80,13 +85,11 @@ RUN chmod +x /usr/local/bin/docker /usr/local/bin/entrypoint.sh /usr/local/bin/g
              /usr/local/bin/guardian-audit /usr/local/bin/guardian-watch /usr/local/bin/healthcheck
 
 # - AGENT_CLI=agy: default for Google AI Pro/Ultra consumer subscriptions; use `gemini` for API key / Vertex AI / Enterprise.
-# - AGY_CLI_DISABLE_AUTO_UPDATE=true: keep the container image immutable (updates come from image pulls, not background self-updates).
 # - BROWSER=/usr/local/bin/xdg-open: captures clean single-line OAuth URLs for Console & Docker Logs.
 # - GEMINI_DIR=/root/.gemini: avoids agy's "Failed to resolve GeminiDir '.gemini': must be an absolute path" startup warning.
 # - GEMINI_FORCE_FILE_STORAGE=true: avoids Linux desktop keychain failures inside Docker for gemini-cli.
 # - NO_BROWSER=true: prevents headless browser-launch hangs.
 ENV AGENT_CLI=agy \
-    AGY_CLI_DISABLE_AUTO_UPDATE=true \
     REMOTE_CONTROL=true \
     REMOTE_CONTROL_MODE=daemon \
     BROWSER=/usr/local/bin/xdg-open \

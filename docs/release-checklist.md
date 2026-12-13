@@ -5,9 +5,8 @@ Run through this checklist before tagging any release (`vX.Y.Z`, `vX.Y.Z-rc.N`, 
 1. **Check upstream (`mygrexit/claude-unraid-manager`) for drift:**
    - Inspect recent commits on `https://github.com/mygrexit/claude-unraid-manager` since the last sync.
    - Review changes to `claude-guard`, `claude-audit`, `guardian`, `guardian-audit`, `guardian-watch`, `host`, `host-scan.sh`, `logs`, `healthcheck`, `claude-md/base.md`, and templates; decide per change to port, adapt, or skip.
-2. **Check & bump pinned CLI versions in `Dockerfile` (when desired):**
-   - Gemini CLI: `npm view @google/gemini-cli version` → update `ARG GEMINI_CLI_VERSION`.
-   - Antigravity CLI: `curl -fsSL https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json` → update `ARG AGY_VERSION`, `ARG AGY_URL`, and `ARG AGY_SHA512`.
+2. **Verify CLI install settings in `Dockerfile`:**
+   - Both `@google/gemini-cli` (`GEMINI_CLI_VERSION=latest`) and `agy` (`AGY_MANIFEST_URL` with SHA-512 check) track the latest release at build time unless explicit `--build-arg` overrides are passed.
 3. **Verify zero personal / server-specific references leaked:**
    - Confirm no private hostnames, share names, custom rule paths, or private repos appear anywhere in the repo.
 4. **Update changelog, templates & docs:**
@@ -26,6 +25,6 @@ Run through this checklist before tagging any release (`vX.Y.Z`, `vX.Y.Z-rc.N`, 
    - Pull & recreate container(s), then run `docker exec gemini-unraid-manager doctor`.
    - Run `docker exec gemini-unraid-manager doctor --prompt-budget` to verify read-only tasks hit 0 unexpected command prompts.
 8. **Final step when graduating from `-rc` to stable for CA submission:**
-   - Create Unraid Forums support thread; update `<Support>` in both XML templates and `<Forum>` in `ca_profile.xml`.
+   - Confirm `<Support>` in both XML templates and `ca_profile.xml` point to `https://github.com/bentrop/gemini-unraid-manager/issues`.
    - Change `<Repository>` from `:beta` to `:latest` and remove `<Beta>true</Beta>`.
    - Publish stable tag (e.g. `v0.5.0` or `v1.0.0`) and submit at `https://ca.unraid.net`.

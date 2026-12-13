@@ -2,6 +2,28 @@
 
 All notable changes to `gemini-unraid-manager` are documented here.
 
+## 0.5.0-rc.4 (2026-12-13)
+
+New release candidate (`v0.5.0-rc.3` was not promoted to `v0.5.0`). Project support stays on GitHub Issues (`https://github.com/bentrop/gemini-unraid-manager/issues`), with no Unraid Forums thread.
+
+- **Real sandbox probe, Auto mode & persistent preference:**
+  - `entrypoint.sh` now probes both user namespaces and fresh `procfs` mounting (`unshare -U -r -m -p -f --mount-proc true`), writing `ok`, `no-userns`, or `no-procfs` to `/run/agy-sandbox-status` (plus `/run/agy-no-userns` compatibility).
+  - **Guardian mode (CA default)** stays safely on `agentMode: ""` (`default` + `request-review`) so host `/proc/sys` and `/proc/sysrq-trigger` remain confined/masked. **Raw-socket** setups that add `--security-opt seccomp=unconfined --security-opt systempaths=unconfined` (or `security_opt` in `compose.yaml`) automatically enable `agentMode: "auto"` out of the box (and legacy v5–v7 `""` migrations auto-upgrade to `auto` when the sandbox probe reports `ok`).
+  - Added durable `/root/.gemini/.gum-agent-mode` (`0600`) reconciled on container start so `agy`'s sparse-persistence cleanup never silently flips a user's `agentMode` choice across recreates.
+  - Smart Auto optimization in `gemini-guard`: when `SANDBOX_STATUS=ok`, single unchained read-only commands on the shipped Docker/host/logs/git-pull allowlist set `BypassSandbox: true` after all guard checks pass (avoiding redundant sandbox failures and 3–11 s reviewer delays without ever bypassing writes or guard prompts). Also shipped `command(host docker compose ls)` in `agy/settings.json`.
+  - Updated `gemini-config agent-mode` (lists `auto`, saves `.gum-agent-mode`, refuses `auto` with the exact fix when sandbox != `ok`) and `doctor` (explicit Terminal Sandbox line, effective vs stored `agentMode` with Auto tip when applicable, and 9/9 dry-run guard self-tests).
+- **`gemini-guard` hardening for Auto mode:**
+  - Promoted shell startup files (`/root/.bashrc`, `/root/.profile`, `/root/.bash_profile`, `~/.bashrc`, `~/.profile`, `~/.bash_profile`) from `ask` to **`deny`** (matching `/etc/bash.bashrc`), covering both file tools and shell writes/appends (`>>`).
+  - Added `force_ask`/`ask` rules for any `docker compose ... down` / `docker-compose down` form, recursive `rm -r`/`-rf`/`--recursive`, `chmod -R`, and `chown -R` outside verified non-symlink `/tmp/` paths (protecting git working trees under `/workspace/`), stopping/killing multiple containers in one command, destructive Git (`git reset --hard`, `git clean -f`, `git push --force`), and `xargs` feeding `touch`, `mkdir`, `ln`, `sponge`, `tar`, `unzip`, `git`, interpreters, and file-modifying verbs.
+- **Prompt-budget eval (`tests/prompt-budget.sh`):**
+  - Fixed `"command"` normalization (`norm_tool` and `audit_target`) so `doctor --prompt-budget` prints exact denied commands instead of bare `cmd: command`.
+  - Added strictly read-only `--mode <default|auto>` and `--compare-auto` options (preserving and restoring `settings.json` safely on exit).
+- **Latest CLI builds & `guardian-watch` noise fix:**
+  - Switched `Dockerfile` defaults to `GEMINI_CLI_VERSION=latest` and official SHA-512-manifest-verified `agy` builds (removing the ignored `AGY_CLI_DISABLE_AUTO_UPDATE=true` claim).
+  - Updated `guardian-watch` so diffs limited to `opt/agy-install/` emit one calm `noted` audit line instead of repeated hourly tamper alerts when `agy` updates itself in container RAM.
+- **Support & documentation:**
+  - Added `.github/ISSUE_TEMPLATE/bug_report.md` and `config.yml`, removed all Unraid Forums thread links/placeholders across `ca_profile.xml`, `docs/ca-readiness.md`, `docs/release-checklist.md`, `docs/release-day-kit.md`, and `README.md`, and documented raw-socket Auto opt-in vs Guardian `/proc/sys` trade-offs in `docs/security.md` and `compose.yaml`.
+
 ## 0.5.0-rc.3 (2026-12-10)
 
 Final release candidate (4 targeted soak-test fixes; promoted as-is to `v0.5.0` once the forum support thread URL is added).

@@ -21,7 +21,7 @@ Runs Google's Antigravity CLI (`agy`, default — if you are not sure which CLI 
 - Reaches Docker through the guardian companion container by default: list, logs, stats, start, stop, restart, plus read-only `host-status`. Everything else is refused, including container inspect (which shows passwords).
 - Starts Antigravity Remote Control automatically (`REMOTE_CONTROL=true`) with one persistent instance name at https://antigravity.google.com (installable as a mobile PWA with push notifications).
 - Boot drive read-only, no user shares mounted. More access only if you opt in.
-- Risky commands (output redirects to files, credential/SSH edits, plugins, SMART changes, edits to own rules) always ask with a plain-English `gemini-guard:` reason; disk formatting, wipes, new partition tables, and guardrail/audit tampering are blocked outright.
+- Risky commands (output redirects to files, recursive deletes outside `/tmp`, `docker compose down`, credential/SSH edits, plugins, SMART changes, edits to own rules) always ask with a plain-English `gemini-guard:` reason; disk formatting, wipes, new partition tables, `.bashrc`/`.profile` edits, and guardrail/audit tampering are blocked outright.
 - Every tool call is recorded in a secret-redacted audit log (Docker logs, plus guardian log and Unraid syslog behind the guardian), switchable via `AUDIT_LOG=false`.
 
 **Setup**
@@ -31,12 +31,20 @@ Runs Google's Antigravity CLI (`agy`, default — if you are not sure which CLI 
 4. Browser/phone: click WebUI (https://antigravity.google.com) and select `gemini-unraid-manager`.
 Guide: https://github.com/bentrop/gemini-unraid-manager/blob/main/docs/getting-started.md
 
-**Full access instead (no guardian)**
+**Full access instead (no guardian) &amp; optional Auto mode**
 Remove the Guardian path and add a path `/var/run/docker.sock` -&gt; `/var/run/docker.sock`, read/write. The agent can then run any Docker command and any `host ...` command as root. The guard rails reduce accidents, but they are not a security boundary.
+To also enable Antigravity's `Auto` mode in raw-socket setups (fewer routine prompts; guarded commands still block or ask), add `--security-opt seccomp=unconfined --security-opt systempaths=unconfined` to **Extra Parameters**. Keep those disabled in Guardian mode so host `/proc/sys` stays protected.
 
 **Disclaimer &amp; Credits**
 Unofficial community port of mygrexit/claude-unraid-manager (socket proxy idea and first version by drxen00). Needs a Google account (works with personal Google AI Pro/Ultra via `agy`), a Gemini API key, or Vertex AI credentials. Not affiliated with or endorsed by Google LLC or Lime Technology (Unraid). Uses custom community artwork. Provided under the MIT license; the author accepts no liability for data loss or misconfiguration.</Overview>
   <Changes>
+### 0.5.0-rc.4
+- **Support via GitHub Issues:** Support is handled via GitHub Issues (`https://github.com/bentrop/gemini-unraid-manager/issues`).
+- **Auto mode &amp; sandbox detection:** `entrypoint.sh` now probes both user namespaces and sandbox `/proc` mounting (`/run/agy-sandbox-status`). Behind **Guardian**, containers stay safely on `default` + `request-review` (keeping `/proc/sys` masked). When the sandbox passes (`ok`), `Auto` mode enables automatically with a persistent preference (`/root/.gemini/.gum-agent-mode`) and fast smart read-only bypass for `docker ps/logs`, `logs`, `host-status`, and allowlisted `host` commands (plus `command(host docker compose ls)` shipped in the allowlist). **Existing `rc.3` installs:** doing nothing keeps working as today; raw-socket users who want `Auto` mode add `--security-opt seccomp=unconfined --security-opt systempaths=unconfined` to **Extra Parameters** (or `compose.yaml`).
+- **Guard hardening for Auto mode:** Editing `/root/.bashrc`, `.profile`, or `.bash_profile` (including `&gt;&gt;` redirects) is now **blocked (`deny`)** alongside `/etc/bash.bashrc`; `force_ask` now also catches all `docker compose ... down` forms, stopping multiple containers in one command, recursive `rm -r`/`chmod -R`/`chown -R` outside `/tmp/`, destructive `git` (`reset --hard`, `clean -f`, `push --force`), and `xargs` with file-modifying/scripting tools.
+- **`prompt-budget`, `gemini-config`, &amp; `doctor`:** Fixed `cmd: command` missing command details in `doctor --prompt-budget`, added `--mode default|auto` and `--compare-auto`, listed `auto` in `gemini-config agent-mode` (refusing it with the exact fix if sandboxed mounts are blocked), and expanded `doctor` with sandbox status, stored vs effective `agentMode`, and 9/9 guard self-tests.
+- **Latest CLI builds:** `Dockerfile` now tracks the latest `@google/gemini-cli` and official SHA-512-verified `agy` manifest on each build; `guardian-watch` logs one calm `noted` line for in-memory `agy` self-updates instead of false tamper warnings.
+
 ### 0.5.0-rc.3
 - Guard: catch bundled `tar -xPf` / dashless `tar xPf` and GNU `--absolute-names` abbreviations while keeping `tar -tPf` silent.
 - Prompt-budget eval: switch to `stream-json` so `doctor --prompt-budget` prints real denied file paths and commands (same fields as `gemini-audit`) instead of bare `display_name`.

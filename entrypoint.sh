@@ -61,7 +61,7 @@ repair_permissions() {
     done < <(find "$h/.gemini" -maxdepth 3 -type f -perm /077 \( \
       -name 'settings.json*' -o -name 'hooks.json*' -o -name 'oauth*' \
       -o -name '*auth*' -o -name '*cred*' -o -name '*token*' \
-      -o -path "$h/.gemini/policies/*" \
+      -o -name '.gum-agent-mode' -o -path "$h/.gemini/policies/*" \
     \) -print0 2>/dev/null)
   fi
 
@@ -96,7 +96,159 @@ repair_permissions() {
   fi
 }
 
+probe_sandbox_status() {
+  local st="${AGY_SANDBOX_PROBE_OVERRIDE:-}" status_file="${AGY_SANDBOX_STATUS_FILE:-/run/agy-sandbox-status}" nousr_file="${AGY_NO_USERNS_FILE:-/run/agy-no-userns}"
+  if [ -z "$st" ]; then
+    if ! unshare -U true 2>/dev/null; then
+      st="no-userns"
+    elif unshare -U -r -m -p -f --mount-proc true 2>/dev/null; then
+      st="ok"
+    else
+      st="no-procfs"
+    fi
+  fi
+  printf '%s\n' "$st" > "${status_file}.tmp.$$" \
+    && chmod 644 "${status_file}.tmp.$$" 2>/dev/null || true
+  mv -f "${status_file}.tmp.$$" "$status_file" 2>/dev/null || true
+  if [ "$st" = "ok" ]; then
+    rm -f "$nousr_file"
+  else
+    touch "$nousr_file"
+    chmod 644 "$nousr_file" 2>/dev/null || true
+  fi
+  SANDBOX_STATUS="$st"
+}
+
+sync_agy_settings_and_mode() {
+  local h="$1" share="$2" sandbox_st="$3"
+  local agy_def="$share/agy/settings.json"
+  local agy_dir="$h/.gemini/antigravity-cli"
+  local agy_cfg="$agy_dir/settings.json"
+  local agy_stamp_file="$agy_dir/.gemini-unraid-manager-settings-version"
+  local mode_pref_file="${AGY_AGENT_MODE_FILE:-$h/.gemini/.gum-agent-mode}"
+  local agy_target_ver=8
+  local agy_stamp=0 missing=""
+
+  mkdir -p "$h/.gemini" "$agy_dir"
+  agy_stamp=$(cat "$agy_stamp_file" 2>/dev/null || true)
+  case "$agy_stamp" in ''|*[!0-9]*) agy_stamp=0 ;; esac
+
+  local fresh_install=false
+  if [ ! -f "$agy_cfg" ]; then
+    fresh_install=true
+    atomic_copy "$agy_def" "$agy_cfg" 600
+    atomic_write_line "$agy_target_ver" "$agy_stamp_file"
+  elif [ "$agy_stamp" -lt "$agy_target_ver" ]; then
+    if gemini-settings-merge --agy-settings "$agy_def" "$agy_cfg" > "$agy_cfg.merged" 2>/dev/null \
+       && [ -s "$agy_cfg.merged" ] && jq -e 'type == "object"' "$agy_cfg.merged" >/dev/null 2>&1; then
+      rotate_backup "$agy_cfg"
+      chmod 600 "$agy_cfg.merged" 2>/dev/null || true
+      mv -f "$agy_cfg.merged" "$agy_cfg"
+      atomic_write_line "$agy_target_ver" "$agy_stamp_file"
+      echo "antigravity-cli/settings.json: merged in shipped defaults (deny list, schema) underneath your settings (backup: settings.json.bak)."
+      if [ "${AGY_ADD_SHIPPED_ALLOW:-false}" != "true" ]; then
+        missing=$(gemini-settings-merge --agy-missing-allow "$agy_def" "$agy_cfg" 2>/dev/null | tr '\n' ' ')
+        if [ -n "$missing" ]; then
+          echo "antigravity-cli/settings.json: your allow list was left as is (run 'gemini-config add-allow' or set AGY_ADD_SHIPPED_ALLOW=true to add shipped entries); missing: $missing"
+        fi
+      fi
+    else
+      rm -f "$agy_cfg.merged"
+      echo "Warning: antigravity-cli/settings.json could not be updated (invalid JSON or disk full); your file was left untouched."
+    fi
+  fi
+
+  # Optional one-shot opt-in: union any missing shipped read-only allow rules.
+  if [ "${AGY_ADD_SHIPPED_ALLOW:-false}" = "true" ] && [ -f "$agy_cfg" ]; then
+    missing=$(gemini-settings-merge --agy-missing-allow "$agy_def" "$agy_cfg" 2>/dev/null | tr '\n' ' ')
+    if [ -n "$missing" ]; then
+      if gemini-settings-merge --agy-add-allow "$agy_def" "$agy_cfg" > "$agy_cfg.merged" 2>/dev/null \
+         && [ -s "$agy_cfg.merged" ] && jq -e 'type == "object"' "$agy_cfg.merged" >/dev/null 2>&1; then
+        rotate_backup "$agy_cfg"
+        chmod 600 "$agy_cfg.merged" 2>/dev/null || true
+        mv -f "$agy_cfg.merged" "$agy_cfg"
+        echo "antigravity-cli/settings.json: added shipped read-only allow entries (AGY_ADD_SHIPPED_ALLOW=true): $missing"
+      else
+        rm -f "$agy_cfg.merged"
+      fi
+    fi
+  fi
+
+  # Reconcile agentMode using the durable preference file (.gum-agent-mode) so
+  # agy's sparse-persistence cleanup (dropping keys equal to built-in defaults)
+  # never silently resets a user's choice across container recreates.
+  if [ -f "$agy_cfg" ] && jq -e 'type == "object"' "$agy_cfg" >/dev/null 2>&1; then
+    local pref="" has_am="false" cur_am="" desired_json="" note=""
+    if [ -r "$mode_pref_file" ]; then
+      pref=$(head -1 "$mode_pref_file" 2>/dev/null | tr -d '[:space:]' || true)
+    fi
+    if jq -e 'has("agentMode")' "$agy_cfg" >/dev/null 2>&1; then
+      has_am="true"
+    fi
+    cur_am=$(jq -r '.agentMode // ""' "$agy_cfg" 2>/dev/null || true)
+
+    case "$pref" in
+      auto|default|accept-edits|plan) ;;
+      *) pref="" ;;
+    esac
+
+    if [ -z "$pref" ]; then
+      if [ "$has_am" = "true" ] && { [ "$cur_am" = "accept-edits" ] || [ "$cur_am" = "plan" ]; }; then
+        desired_json="$cur_am"
+        atomic_write_line "$cur_am" "$mode_pref_file" || true
+      elif [ "$sandbox_st" = "ok" ]; then
+        desired_json="auto"
+        atomic_write_line "auto" "$mode_pref_file" || true
+        if [ "$fresh_install" = true ]; then
+          note="antigravity-cli/settings.json: terminal sandbox works — enabled agentMode 'auto' out of the box."
+        else
+          note="antigravity-cli/settings.json: terminal sandbox works — upgraded agentMode to 'auto' (change anytime with 'gemini-config agent-mode')."
+        fi
+      else
+        desired_json=""
+        if [ "$has_am" != "true" ] || [ "$cur_am" != "" ]; then
+          note="antigravity-cli/settings.json: set agentMode to \"\" (default mode, unsandboxed) because terminal sandbox is unavailable ($sandbox_st)."
+        fi
+      fi
+    else
+      case "$pref" in
+        default)      desired_json="" ;;
+        accept-edits) desired_json="accept-edits" ;;
+        plan)         desired_json="plan" ;;
+        auto)
+          if [ "$sandbox_st" = "ok" ]; then
+            desired_json="auto"
+          else
+            desired_json=""
+            echo "antigravity-cli/settings.json: saved agentMode is 'auto', but terminal sandbox is unavailable ($sandbox_st); using \"\" (default mode) so commands can run."
+          fi ;;
+      esac
+    fi
+
+    if [ "$has_am" != "true" ] || [ "$cur_am" != "$desired_json" ]; then
+      if jq --arg m "$desired_json" '.agentMode = $m' "$agy_cfg" > "$agy_cfg.mode.$$" 2>/dev/null \
+         && [ -s "$agy_cfg.mode.$$" ] && jq -e 'type == "object"' "$agy_cfg.mode.$$" >/dev/null 2>&1; then
+        chmod 600 "$agy_cfg.mode.$$" 2>/dev/null || true
+        mv -f "$agy_cfg.mode.$$" "$agy_cfg"
+        if [ -n "$note" ]; then echo "$note"; fi
+      else
+        rm -f "$agy_cfg.mode.$$" 2>/dev/null || true
+      fi
+    elif [ -n "$note" ]; then
+      echo "$note"
+    fi
+  fi
+  return 0
+}
+
 if [ "${ENTRYPOINT_REPAIR_ONLY:-0}" = "1" ]; then
+  repair_permissions "$HOME_DIR"
+  exit 0
+fi
+
+if [ "${ENTRYPOINT_SETTINGS_ONLY:-0}" = "1" ]; then
+  probe_sandbox_status
+  sync_agy_settings_and_mode "$HOME_DIR" "${GEMINI_MD_SHARE:-/usr/local/share/gemini-unraid-manager}" "$SANDBOX_STATUS"
   repair_permissions "$HOME_DIR"
   exit 0
 fi
@@ -110,14 +262,7 @@ export AGENT_CLI="${AGENT_CLI:-agy}"
 export HOST_HELPER_IMAGE="${HOST_HELPER_IMAGE:-alpine:3.21}"
 rm -f /tmp/login-url.txt /run/agy-remote-daemon.ready 2>/dev/null || true
 
-# Detect whether unprivileged Linux user namespaces are blocked (default Docker
-# seccomp profile). When blocked, gemini-guard sets BypassSandbox: true on agy
-# run_command calls so commands do not fail with "operation not permitted".
-if unshare -U true 2>/dev/null; then
-  rm -f /run/agy-no-userns
-else
-  touch /run/agy-no-userns
-fi
+probe_sandbox_status
 
 case "$AGENT_CLI" in
   gemini|agy) ;;
@@ -196,63 +341,8 @@ fi
 rm -f /root/.gemini/policies/unraid-manager.toml
 
 # 3. Antigravity CLI settings (~/.gemini/antigravity-cli/settings.json)
-AGY_SETTINGS_DEFAULT="$SHARE/agy/settings.json"
 AGY_SETTINGS=/root/.gemini/antigravity-cli/settings.json
-AGY_STAMP=/root/.gemini/antigravity-cli/.gemini-unraid-manager-settings-version
-AGY_SETTINGS_VERSION=7
-agy_stamp=$(cat "$AGY_STAMP" 2>/dev/null || true)
-case "$agy_stamp" in ''|*[!0-9]*) agy_stamp=0 ;; esac
-if [ ! -f "$AGY_SETTINGS" ]; then
-  atomic_copy "$AGY_SETTINGS_DEFAULT" "$AGY_SETTINGS" 600
-  atomic_write_line "$AGY_SETTINGS_VERSION" "$AGY_STAMP"
-elif [ "$agy_stamp" -lt "$AGY_SETTINGS_VERSION" ]; then
-  if gemini-settings-merge --agy-settings "$AGY_SETTINGS_DEFAULT" "$AGY_SETTINGS" > "$AGY_SETTINGS.merged" 2>/dev/null \
-     && [ -s "$AGY_SETTINGS.merged" ] && jq -e 'type == "object"' "$AGY_SETTINGS.merged" >/dev/null 2>&1; then
-    agent_mode_migrated=false
-    # One-time migration (v5): agy >= 1.5.7 defaults absent agentMode to "auto"
-    # (which enables the Linux user-namespace terminal sandbox and fails inside
-    # default Docker seccomp). Set explicit "" (default mode) when absent.
-    if [ "$agy_stamp" -lt 5 ] && ! jq -e 'has("agentMode")' "$AGY_SETTINGS.merged" >/dev/null 2>&1; then
-      if gemini-settings-merge --agy-ensure-agent-mode "$AGY_SETTINGS.merged" > "$AGY_SETTINGS.merged2" 2>/dev/null \
-         && [ -s "$AGY_SETTINGS.merged2" ] && jq -e 'type == "object"' "$AGY_SETTINGS.merged2" >/dev/null 2>&1; then
-        mv -f "$AGY_SETTINGS.merged2" "$AGY_SETTINGS.merged"
-        agent_mode_migrated=true
-      else
-        rm -f "$AGY_SETTINGS.merged2"
-      fi
-    fi
-    rotate_backup "$AGY_SETTINGS"
-    chmod 600 "$AGY_SETTINGS.merged" 2>/dev/null || true
-    mv -f "$AGY_SETTINGS.merged" "$AGY_SETTINGS"
-    atomic_write_line "$AGY_SETTINGS_VERSION" "$AGY_STAMP"
-    echo "antigravity-cli/settings.json: merged in shipped defaults (deny list, schema) underneath your settings (backup: settings.json.bak)."
-    if [ "$agent_mode_migrated" = true ]; then
-      echo "antigravity-cli/settings.json: migrated agentMode to \"\" (default mode) so commands run unsandboxed inside Docker."
-    fi
-    if [ "${AGY_ADD_SHIPPED_ALLOW:-false}" != "true" ]; then
-      missing=$(gemini-settings-merge --agy-missing-allow "$AGY_SETTINGS_DEFAULT" "$AGY_SETTINGS" 2>/dev/null | tr '\n' ' ')
-      [ -z "$missing" ] || echo "antigravity-cli/settings.json: your allow list was left as is (run 'gemini-config add-allow' or set AGY_ADD_SHIPPED_ALLOW=true to add shipped entries); missing: $missing"
-    fi
-  else
-    rm -f "$AGY_SETTINGS.merged"
-    echo "Warning: antigravity-cli/settings.json could not be updated (invalid JSON or disk full); your file was left untouched."
-  fi
-fi
-# Optional one-shot opt-in: union any missing shipped read-only allow rules.
-if [ "${AGY_ADD_SHIPPED_ALLOW:-false}" = "true" ] && [ -f "$AGY_SETTINGS" ]; then
-  missing=$(gemini-settings-merge --agy-missing-allow "$AGY_SETTINGS_DEFAULT" "$AGY_SETTINGS" 2>/dev/null | tr '\n' ' ')
-  if [ -n "$missing" ]; then
-    if gemini-settings-merge --agy-add-allow "$AGY_SETTINGS_DEFAULT" "$AGY_SETTINGS" > "$AGY_SETTINGS.merged" 2>/dev/null \
-       && [ -s "$AGY_SETTINGS.merged" ] && jq -e 'type == "object"' "$AGY_SETTINGS.merged" >/dev/null 2>&1; then
-      rotate_backup "$AGY_SETTINGS"
-      chmod 600 "$AGY_SETTINGS.merged" 2>/dev/null || true
-      mv -f "$AGY_SETTINGS.merged" "$AGY_SETTINGS"
-      echo "antigravity-cli/settings.json: added shipped read-only allow entries (AGY_ADD_SHIPPED_ALLOW=true): $missing"
-    else
-      rm -f "$AGY_SETTINGS.merged"
-    fi
-  fi
-fi
+sync_agy_settings_and_mode /root "$SHARE" "$SANDBOX_STATUS"
 
 # 4. Antigravity CLI hooks (~/.gemini/config/hooks.json)
 AGY_HOOKS_DEFAULT="$SHARE/agy/hooks.json"
@@ -442,6 +532,16 @@ else
 fi
 echo "  Console : Unraid Docker tab -> Console  (or: docker exec -it $(hostname) bash)"
 echo "  Access  : $DOCKER_LABEL  |  Boot flash: $BOOT_MODE_LABEL"
+if [ "$AGENT_CLI" = "agy" ]; then
+  eff_mode=$(jq -r 'if has("agentMode") then (if .agentMode == "" then "default" else .agentMode end) else "auto" end' "$AGY_SETTINGS" 2>/dev/null || echo "default")
+  case "$SANDBOX_STATUS" in
+    ok)        sb_label="ok (userns + procfs)" ;;
+    no-userns) sb_label="blocked (userns blocked)" ;;
+    no-procfs) sb_label="blocked (/proc mount refused)" ;;
+    *)         sb_label="$SANDBOX_STATUS" ;;
+  esac
+  echo "  Mode    : $eff_mode  |  Sandbox: $sb_label"
+fi
 echo "  Audit   : $AUDIT_LABEL"
 LOGIN_SUMMARY=$(gemini-login --status 2>/dev/null || true)
 [ -n "$LOGIN_SUMMARY" ] && printf '%s\n' "$LOGIN_SUMMARY" | sed 's/^/  /'

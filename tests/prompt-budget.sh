@@ -8,9 +8,9 @@
 # /workspace, such as /host/boot, are reported separately unless --strict).
 #
 # Usage:
-#   bash tests/prompt-budget.sh [--strict] [--help]
-#   doctor --prompt-budget [--strict]
-#   gemini-config eval [--strict]
+#   bash tests/prompt-budget.sh [--strict] [--mode <default|auto>] [--compare-auto] [--help]
+#   doctor --prompt-budget [--strict] [--mode <default|auto>] [--compare-auto]
+#   gemini-config eval [--strict] [--mode <default|auto>] [--compare-auto]
 #
 # Environment overrides:
 #   PROMPT_BUDGET_CONTAINER=<name>   container to inspect in log tasks
@@ -20,17 +20,41 @@ set -uo pipefail
 umask 077
 
 STRICT=false
-for arg in "$@"; do
-  case "$arg" in
-    --strict) STRICT=true ;;
+MODE="current"
+COMPARE_AUTO=false
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --strict)       STRICT=true ;;
+    --compare-auto) COMPARE_AUTO=true ;;
+    --mode)
+      if [ $# -lt 2 ] || [ -z "$2" ]; then
+        echo "prompt-budget: --mode requires an argument (default or auto)" >&2
+        exit 64
+      fi
+      MODE="$2"
+      shift ;;
+    --mode=*)
+      MODE="${1#--mode=}" ;;
     -h|--help)
       awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
       exit 0 ;;
     *)
-      echo "usage: prompt-budget.sh [--strict] [--help]" >&2
+      echo "usage: prompt-budget.sh [--strict] [--mode <default|auto>] [--compare-auto] [--help]" >&2
       exit 64 ;;
   esac
+  shift
 done
+
+case "$MODE" in
+  current|default|auto) ;;
+  *)
+    echo "prompt-budget: invalid --mode '$MODE' (expected: default or auto)" >&2
+    exit 64 ;;
+esac
+if [ "$COMPARE_AUTO" = true ] && [ "$MODE" != "current" ]; then
+  echo "prompt-budget: --compare-auto cannot be combined with --mode" >&2
+  exit 64
+fi
 
 AGY_BIN="${PROMPT_BUDGET_AGY_BIN:-agy}"
 if ! command -v "$AGY_BIN" >/dev/null 2>&1; then
@@ -70,31 +94,32 @@ JQ_PARSE='
   def short($n): if length > $n then .[0:$n] + "..." else . end;
   def norm_tool:
     ascii_downcase | if . == "readfile" or . == "view_file" then "read_file"
-      elif . == "runcommand" or . == "run_shell_command" then "run_command"
+      elif . == "runcommand" or . == "run_shell_command" or . == "command" then "run_command"
       else . end;
   def audit_target($tool; $p):
-    if ($p | type) != "object" then ""
-    elif $tool == "run_command" or $tool == "run_shell_command" then
-      ($p.CommandLine? // $p.command? // $p.cmd? // $p.command_or_action? // "")
-    elif $tool == "read_file" or $tool == "view_file" then
-      ($p.Path? // $p.AbsolutePath? // $p.file_path? // $p.path? // $p.target? // "")
-    elif $tool == "write_file" or $tool == "write_to_file" or $tool == "edit_file"
-         or $tool == "replace" or $tool == "replace_file_content" or $tool == "multi_replace_file_content" then
-      ($p.Path? // $p.TargetFile? // $p.FilePath? // $p.file_path? // $p.path? // $p.target? // "")
-    elif $tool == "delete_file" or $tool == "move_file" or $tool == "rename_file" then
-      ($p.Path? // $p.Source? // $p.OldPath? // $p.path? // $p.target? // "")
-    elif $tool == "search_web" or $tool == "google_web_search" then
-      ($p.query? // "")
-    elif $tool == "web_fetch" then
-      ($p.url? // $p.prompt? // "")
-    elif $tool == "call_mcp_tool" then
-      (if ($p.ServerName? // "") != "" or ($p.ToolName? // "") != "" then "\($p.ServerName? // "?")/\($p.ToolName? // "?")" else "" end)
-    else
-      ($p.CommandLine? // $p.command? // $p.cmd? // $p.command_or_action?
-       // $p.Path? // $p.AbsolutePath? // $p.TargetFile? // $p.FilePath?
-       // $p.file_path? // $p.path? // $p.target? // $p.resource?
-       // $p.url? // $p.query? // $p.Source? // $p.source? // "")
-    end | if type == "string" then . else "" end;
+    ($tool | norm_tool) as $nt
+    | if ($p | type) != "object" then ""
+      elif $nt == "run_command" then
+        ($p.CommandLine? // $p.command? // $p.cmd? // $p.command_or_action? // "")
+      elif $nt == "read_file" then
+        ($p.Path? // $p.AbsolutePath? // $p.file_path? // $p.path? // $p.target? // "")
+      elif $nt == "write_file" or $tool == "write_to_file" or $tool == "edit_file"
+           or $tool == "replace" or $tool == "replace_file_content" or $tool == "multi_replace_file_content" then
+        ($p.Path? // $p.TargetFile? // $p.FilePath? // $p.file_path? // $p.path? // $p.target? // "")
+      elif $tool == "delete_file" or $tool == "move_file" or $tool == "rename_file" then
+        ($p.Path? // $p.Source? // $p.OldPath? // $p.path? // $p.target? // "")
+      elif $tool == "search_web" or $tool == "google_web_search" then
+        ($p.query? // "")
+      elif $tool == "web_fetch" then
+        ($p.url? // $p.prompt? // "")
+      elif $tool == "call_mcp_tool" then
+        (if ($p.ServerName? // "") != "" or ($p.ToolName? // "") != "" then "\($p.ServerName? // "?")/\($p.ToolName? // "?")" else "" end)
+      else
+        ($p.CommandLine? // $p.command? // $p.cmd? // $p.command_or_action?
+         // $p.Path? // $p.AbsolutePath? // $p.TargetFile? // $p.FilePath?
+         // $p.file_path? // $p.path? // $p.target? // $p.resource?
+         // $p.url? // $p.query? // $p.Source? // $p.source? // "")
+      end | if type == "string" then . else "" end;
   def is_read_file:
     test("^(read_file|ReadFile|view_file)(\\(|$)"; "i");
 
@@ -185,56 +210,153 @@ JQ_PARSE='
     end
 '
 
+AGY_SETTINGS="${AGY_SETTINGS_FILE:-/root/.gemini/antigravity-cli/settings.json}"
+SANDBOX_STATUS_FILE="${AGY_SANDBOX_STATUS_FILE:-/run/agy-sandbox-status}"
+NO_USERNS="${AGY_NO_USERNS_FILE:-/run/agy-no-userns}"
+
+get_sandbox_status() {
+  local st=""
+  if [ -r "$SANDBOX_STATUS_FILE" ]; then
+    st=$(head -1 "$SANDBOX_STATUS_FILE" 2>/dev/null | tr -d '[:space:]' || true)
+  elif [ -f "$NO_USERNS" ]; then
+    st="no-userns"
+  fi
+  printf '%s\n' "${st:-unknown}"
+}
+
 TMP_OUT=$(mktemp)
 TMP_ERR=$(mktemp)
-trap 'rm -f "$TMP_OUT" "$TMP_ERR"' EXIT
+ORIG_SETTINGS=""
+HAS_ORIG_SETTINGS=false
 
-FAIL=0
-TOTAL_CMD=0
-TOTAL_READ=0
-printf '%-10s  %-8s  %-5s  %-4s  %-4s  %s\n' "TASK" "STATUS" "TURNS" "CMD" "READ" "DENIED_ACTIONS"
-printf '%s\n' "------------------------------------------------------------------------------"
+cleanup() {
+  if [ "$HAS_ORIG_SETTINGS" = true ] && [ -n "$ORIG_SETTINGS" ] && [ -f "$ORIG_SETTINGS" ]; then
+    chmod 600 "$ORIG_SETTINGS" 2>/dev/null || true
+    mv -f "$ORIG_SETTINGS" "$AGY_SETTINGS" 2>/dev/null || rm -f "$ORIG_SETTINGS"
+  elif [ -n "$ORIG_SETTINGS" ]; then
+    rm -f "$ORIG_SETTINGS" 2>/dev/null || true
+  fi
+  rm -f "$TMP_OUT" "$TMP_ERR"
+}
+trap cleanup EXIT
 
-for entry in "${TASKS[@]}"; do
-  name=${entry%%|*}
-  prompt=${entry#*|}
-  : > "$TMP_OUT"
-  : > "$TMP_ERR"
-  (cd /workspace 2>/dev/null || true; "$AGY_BIN" -p "$prompt" --output-format stream-json --print-timeout "${TIMEOUT}s") > "$TMP_OUT" 2> "$TMP_ERR" || true
-  err_txt=$(cat "$TMP_ERR" 2>/dev/null || true)
-  if ! [ -s "$TMP_OUT" ] || ! jq -se 'length > 0 and all(.[]; type == "object")' "$TMP_OUT" >/dev/null 2>&1; then
-    printf '%-10s  %-8s  %-5s  %-4s  %-4s  %s\n' "$name" "ERR" "-" "-" "-" "non-JSON output (check sign-in or quota)"
-    FAIL=$((FAIL + 1))
-    continue
+set_temp_agent_mode() {
+  local target_mode="$1" raw="" tmp
+  case "$target_mode" in
+    default) raw="" ;;
+    auto)    raw="auto" ;;
+    *)       return 0 ;;
+  esac
+  if [ ! -f "$AGY_SETTINGS" ]; then
+    return 0
   fi
-  IFS=$'\t' read -r status turns cmd_n read_n cmd_list read_list < <(jq -sr --arg stderr_txt "$err_txt" "$JQ_PARSE" "$TMP_OUT")
-  if [ "$status" = "ERR" ]; then
-    printf '%-10s  %-8s  %-5s  %-4s  %-4s  %s\n' "$name" "ERR" "-" "-" "-" "missing result event in stream-json output"
-    FAIL=$((FAIL + 1))
-    continue
+  if [ "$HAS_ORIG_SETTINGS" = false ]; then
+    ORIG_SETTINGS=$(mktemp)
+    cp -f "$AGY_SETTINGS" "$ORIG_SETTINGS"
+    chmod 600 "$ORIG_SETTINGS" 2>/dev/null || true
+    HAS_ORIG_SETTINGS=true
   fi
-  TOTAL_CMD=$((TOTAL_CMD + cmd_n))
-  TOTAL_READ=$((TOTAL_READ + read_n))
-  summary="-"
-  if [ "$cmd_n" -gt 0 ] && [ "$read_n" -gt 0 ]; then
-    summary="cmd: ${cmd_list} | read: ${read_list}"
-  elif [ "$cmd_n" -gt 0 ]; then
-    summary="cmd: ${cmd_list}"
-  elif [ "$read_n" -gt 0 ]; then
-    summary="read: ${read_list}"
+  tmp="${AGY_SETTINGS}.eval.$$"
+  if jq --arg m "$raw" '.agentMode = $m' "$ORIG_SETTINGS" > "$tmp" 2>/dev/null && [ -s "$tmp" ]; then
+    chmod 600 "$tmp" 2>/dev/null || true
+    mv -f "$tmp" "$AGY_SETTINGS"
+  else
+    rm -f "$tmp" 2>/dev/null || true
   fi
-  printf '%-10s  %-8s  %-5s  %-4s  %-4s  %s\n' "$name" "$status" "$turns" "$cmd_n" "$read_n" "$summary"
-  if [ "$status" != "SUCCESS" ] || [ "$cmd_n" -gt 0 ]; then
-    FAIL=$((FAIL + 1))
-  elif [ "$STRICT" = true ] && [ "$read_n" -gt 0 ]; then
-    FAIL=$((FAIL + 1))
-  fi
-done
+}
 
-printf '%s\n' "------------------------------------------------------------------------------"
-echo "Totals: command/other prompts=${TOTAL_CMD}, read_file prompts=${TOTAL_READ} (outside-workspace reads like /host/boot are expected unless --strict)."
-if [ "$FAIL" -gt 0 ]; then
-  echo "prompt-budget: $FAIL task(s) failed or hit unexpected prompts."
+run_suite() {
+  local label="$1" fail=0 total_cmd=0 total_read=0
+  local name prompt status turns cmd_n read_n cmd_list read_list summary err_txt
+  echo "Mode: $label"
+  printf '%-10s  %-8s  %-5s  %-4s  %-4s  %s\n' "TASK" "STATUS" "TURNS" "CMD" "READ" "DENIED_ACTIONS"
+  printf '%s\n' "------------------------------------------------------------------------------"
+
+  for entry in "${TASKS[@]}"; do
+    name=${entry%%|*}
+    prompt=${entry#*|}
+    : > "$TMP_OUT"
+    : > "$TMP_ERR"
+    (cd /workspace 2>/dev/null || true; PROMPT_BUDGET_MODE="$label" "$AGY_BIN" -p "$prompt" --output-format stream-json --print-timeout "${TIMEOUT}s") > "$TMP_OUT" 2> "$TMP_ERR" || true
+    err_txt=$(cat "$TMP_ERR" 2>/dev/null || true)
+    if ! [ -s "$TMP_OUT" ] || ! jq -se 'length > 0 and all(.[]; type == "object")' "$TMP_OUT" >/dev/null 2>&1; then
+      printf '%-10s  %-8s  %-5s  %-4s  %-4s  %s\n' "$name" "ERR" "-" "-" "-" "non-JSON output (check sign-in or quota)"
+      fail=$((fail + 1))
+      continue
+    fi
+    IFS=$'\t' read -r status turns cmd_n read_n cmd_list read_list < <(jq -sr --arg stderr_txt "$err_txt" "$JQ_PARSE" "$TMP_OUT")
+    if [ "$status" = "ERR" ]; then
+      printf '%-10s  %-8s  %-5s  %-4s  %-4s  %s\n' "$name" "ERR" "-" "-" "-" "missing result event in stream-json output"
+      fail=$((fail + 1))
+      continue
+    fi
+    total_cmd=$((total_cmd + cmd_n))
+    total_read=$((total_read + read_n))
+    summary="-"
+    if [ "$cmd_n" -gt 0 ] && [ "$read_n" -gt 0 ]; then
+      summary="cmd: ${cmd_list} | read: ${read_list}"
+    elif [ "$cmd_n" -gt 0 ]; then
+      summary="cmd: ${cmd_list}"
+    elif [ "$read_n" -gt 0 ]; then
+      summary="read: ${read_list}"
+    fi
+    printf '%-10s  %-8s  %-5s  %-4s  %-4s  %s\n' "$name" "$status" "$turns" "$cmd_n" "$read_n" "$summary"
+    if [ "$status" != "SUCCESS" ] || [ "$cmd_n" -gt 0 ]; then
+      fail=$((fail + 1))
+    elif [ "$STRICT" = true ] && [ "$read_n" -gt 0 ]; then
+      fail=$((fail + 1))
+    fi
+  done
+
+  printf '%s\n' "------------------------------------------------------------------------------"
+  echo "Totals ($label): command/other prompts=${total_cmd}, read_file prompts=${total_read} (outside-workspace reads like /host/boot are expected unless --strict)."
+  RUN_FAIL=$fail
+  RUN_CMD=$total_cmd
+  RUN_READ=$total_read
+}
+
+sb=$(get_sandbox_status)
+if [ "$COMPARE_AUTO" = true ]; then
+  if [ "$sb" != "ok" ]; then
+    echo "prompt-budget: --compare-auto requires terminal sandbox 'ok' (current status: $sb)." >&2
+    echo "Hint: add --security-opt seccomp=unconfined --security-opt systempaths=unconfined and recreate, or run without --compare-auto." >&2
+    exit 1
+  fi
+  set_temp_agent_mode "default"
+  run_suite "default"
+  def_fail=$RUN_FAIL def_cmd=$RUN_CMD def_read=$RUN_READ
+  echo
+  set_temp_agent_mode "auto"
+  run_suite "auto"
+  auto_fail=$RUN_FAIL auto_cmd=$RUN_CMD auto_read=$RUN_READ
+  echo
+  echo "Comparison: default -> cmd=${def_cmd}, read=${def_read} | auto -> cmd=${auto_cmd}, read=${auto_read}"
+  if [ "$def_fail" -gt 0 ] || [ "$auto_fail" -gt 0 ]; then
+    echo "prompt-budget: comparison finished with $((def_fail + auto_fail)) failing task(s)."
+    exit 1
+  fi
+  echo "prompt-budget: all ${#TASKS[@]} read-only tasks passed in both modes with 0 unexpected command prompts."
+  exit 0
+fi
+
+if [ "$MODE" = "auto" ] && [ "$sb" != "ok" ]; then
+  echo "prompt-budget: --mode auto requires terminal sandbox 'ok' (current status: $sb)." >&2
+  echo "Hint: add --security-opt seccomp=unconfined --security-opt systempaths=unconfined and recreate." >&2
+  exit 1
+fi
+
+run_label="$MODE"
+if [ "$MODE" = "current" ]; then
+  if [ -f "$AGY_SETTINGS" ]; then
+    run_label=$(jq -r 'if has("agentMode") then (if .agentMode == "" then "default" else .agentMode end) else "auto" end' "$AGY_SETTINGS" 2>/dev/null || echo "current")
+  fi
+else
+  set_temp_agent_mode "$MODE"
+fi
+
+run_suite "$run_label"
+if [ "$RUN_FAIL" -gt 0 ]; then
+  echo "prompt-budget: $RUN_FAIL task(s) failed or hit unexpected prompts."
   exit 1
 fi
 echo "prompt-budget: all ${#TASKS[@]} read-only tasks passed with 0 unexpected command prompts."

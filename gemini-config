@@ -3,7 +3,8 @@
 #
 #   gemini-config                          interactive menu (TTY) or usage
 #   gemini-config doctor                   run the full doctor self-check
-#   gemini-config eval [--strict]          run the read-only prompt-budget eval
+#   gemini-config eval [--strict] [--mode <default|auto>] [--compare-auto]
+#                                          run the read-only prompt-budget eval
 #   gemini-config allow-list               list agy permissions.allow rules (flags risky ones)
 #   gemini-config add-allow [rule]         add missing shipped read-only allow rules, or add one
 #                                          exact custom rule (e.g. 'command(uptime)'; risky rules refused)
@@ -12,7 +13,7 @@
 #   gemini-config permission [mode]        view or set agy toolPermission
 #                                          (request-review | proceed-in-sandbox | strict | always-proceed)
 #   gemini-config agent-mode [mode]        view or set agy agentMode
-#                                          (default | accept-edits | plan)
+#                                          (auto | default | accept-edits | plan)
 #   gemini-config reload-remote            reload Remote Control daemon so settings.json edits take effect
 #   gemini-config refresh                  re-scan host and refresh GEMINI.md + ENVIRONMENT.md
 #   gemini-config remote-qr                print a scannable QR code for https://antigravity.google.com
@@ -24,6 +25,37 @@ SHARE="${GEMINI_MD_SHARE:-/usr/local/share/gemini-unraid-manager}"
 AGY_SETTINGS="${AGY_SETTINGS_FILE:-/root/.gemini/antigravity-cli/settings.json}"
 AGY_DEFAULTS="${AGY_SETTINGS_DEFAULT:-$SHARE/agy/settings.json}"
 NO_USERNS="${AGY_NO_USERNS_FILE:-/run/agy-no-userns}"
+SANDBOX_STATUS_FILE="${AGY_SANDBOX_STATUS_FILE:-/run/agy-sandbox-status}"
+AGENT_MODE_PREF="${AGY_AGENT_MODE_FILE:-$(dirname "$(dirname "$AGY_SETTINGS")")/.gum-agent-mode}"
+
+get_sandbox_status() {
+  local st=""
+  if [ -r "$SANDBOX_STATUS_FILE" ]; then
+    st=$(head -1 "$SANDBOX_STATUS_FILE" 2>/dev/null | tr -d '[:space:]' || true)
+  fi
+  if [ -z "$st" ]; then
+    if [ -f "$NO_USERNS" ]; then
+      st="no-userns"
+    else
+      st="unknown"
+    fi
+  fi
+  printf '%s\n' "$st"
+}
+
+write_agent_mode_pref() {
+  local val="$1" dir tmp
+  dir=$(dirname "$AGENT_MODE_PREF")
+  mkdir -p "$dir" 2>/dev/null || true
+  chmod 700 "$dir" 2>/dev/null || true
+  tmp="$AGENT_MODE_PREF.tmp.$$"
+  if printf '%s\n' "$val" > "$tmp" 2>/dev/null && [ -s "$tmp" ]; then
+    chmod 600 "$tmp" 2>/dev/null || true
+    mv -f "$tmp" "$AGENT_MODE_PREF"
+  else
+    rm -f "$tmp" 2>/dev/null || true
+  fi
+}
 
 usage() {
   awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
@@ -319,36 +351,56 @@ cmd_permission() {
 
 cmd_agent_mode() {
   if [ $# -gt 1 ]; then
-    echo "usage: gemini-config agent-mode [default|accept-edits|plan]" >&2
+    echo "usage: gemini-config agent-mode [auto|default|accept-edits|plan]" >&2
     exit 64
   fi
   if [ $# -eq 0 ]; then
     ensure_settings_file
-    local cur
-    cur=$(jq -r 'if has("agentMode") then (if .agentMode == "" then "default (\"\")" else .agentMode end) else "unset (auto where available)" end' "$AGY_SETTINGS")
-    echo "Current agy agentMode: $cur"
+    local stored effective saved sb
+    stored=$(jq -r 'if has("agentMode") then (if .agentMode == "" then "default (\"\")" else .agentMode end) else "absent" end' "$AGY_SETTINGS")
+    effective=$(jq -r 'if has("agentMode") then (if .agentMode == "" then "default (\"\")" else .agentMode end) else "auto (agy built-in default)" end' "$AGY_SETTINGS")
+    saved="none"
+    [ -r "$AGENT_MODE_PREF" ] && saved=$(head -1 "$AGENT_MODE_PREF" 2>/dev/null | tr -d '[:space:]' || echo "none")
+    sb=$(get_sandbox_status)
+    echo "Current agy agentMode: effective=$effective, stored=$stored, saved-pref=${saved:-none} (sandbox: $sb)"
     return 0
   fi
-  local mode="$1" raw="" tmp="$AGY_SETTINGS.tmp.$$"
+  local mode="$1" raw="" canon="" sb="" tmp="$AGY_SETTINGS.tmp.$$"
+  sb=$(get_sandbox_status)
   case "$mode" in
-    default|"")   raw="" ;;
-    accept-edits) raw="accept-edits" ;;
-    plan)         raw="plan" ;;
+    default|"")   raw=""; canon="default" ;;
+    accept-edits) raw="accept-edits"; canon="accept-edits" ;;
+    plan)         raw="plan"; canon="plan" ;;
     auto)
       raw="auto"
-      if [ -f "$NO_USERNS" ]; then
-        echo "Warning: Linux user namespaces are blocked in this container; 'default' is recommended." >&2
-      fi ;;
+      canon="auto"
+      case "$sb" in
+        ok) ;;
+        no-userns)
+          echo "Error: cannot enable agentMode 'auto' — Linux user namespaces are blocked in this container ($SANDBOX_STATUS_FILE: no-userns)." >&2
+          echo "Fix (raw-socket mode): add '--security-opt seccomp=unconfined --security-opt systempaths=unconfined' to Unraid Extra Parameters (or compose.yaml) and recreate the container." >&2
+          echo "Note: in Guardian mode, stay on 'default' to keep the host /proc boundary intact (see docs/security.md)." >&2
+          exit 1 ;;
+        no-procfs)
+          echo "Error: cannot enable agentMode 'auto' — mounting a fresh /proc inside the sandbox is refused ($SANDBOX_STATUS_FILE: no-procfs)." >&2
+          echo "Fix (raw-socket mode): add '--security-opt systempaths=unconfined' to Unraid Extra Parameters (or compose.yaml) and recreate the container." >&2
+          echo "Note: in Guardian mode, stay on 'default' because systempaths=unconfined exposes host /proc/sys (see docs/security.md)." >&2
+          exit 1 ;;
+        *)
+          echo "Error: cannot enable agentMode 'auto' — terminal sandbox status is '$sb' (expected 'ok'). Start via the container entrypoint first." >&2
+          exit 1 ;;
+      esac ;;
     *)
-      echo "Invalid agentMode '$mode' (expected: default, accept-edits, plan)." >&2
+      echo "Invalid agentMode '$mode' (expected: auto, default, accept-edits, plan)." >&2
       exit 64 ;;
   esac
   lock_settings
   ensure_settings_file
   jq --arg m "$raw" '.agentMode = $m' "$AGY_SETTINGS" > "$tmp"
   atomic_replace_settings "$tmp"
+  write_agent_mode_pref "$canon"
   unlock_settings
-  echo "Updated agy agentMode to '${mode}' (saved as \"${raw}\"; backup: $AGY_SETTINGS.bak)."
+  echo "Updated agy agentMode to '${canon}' (saved as \"${raw}\", recorded in $AGENT_MODE_PREF; backup: $AGY_SETTINGS.bak)."
   reload_remote_daemon
 }
 
@@ -396,7 +448,7 @@ interactive_menu() {
         IFS= read -r m || break
         if [ -n "$m" ]; then cmd_permission "$m" || true; fi ;;
       7)
-        printf 'Choose mode [default / accept-edits / plan]: '
+        printf 'Choose mode [auto / default / accept-edits / plan]: '
         IFS= read -r m || break
         if [ -n "$m" ]; then cmd_agent_mode "$m" || true; fi ;;
       8) "$BIN_DIR/generate-gemini-md.sh" ;;

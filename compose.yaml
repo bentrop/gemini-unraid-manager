@@ -14,8 +14,11 @@
 #     Docker socket (list, logs, start/stop/restart + read-only host-status only).
 #   - No user shares mounted; /boot mounted read-only; resource limits applied.
 #   - To opt into full access (raw Docker socket + `host` commands as root),
-#     remove the guardian service and swap `/var/run/gemini-guardian:/run/guardian:ro`
-#     for `/var/run/docker.sock:/var/run/docker.sock:rw` below.
+#     remove the guardian service, swap `/var/run/gemini-guardian:/run/guardian:ro`
+#     for `/var/run/docker.sock:/var/run/docker.sock:rw`, and optionally add
+#     `security_opt: [seccomp=unconfined, systempaths=unconfined]` below to
+#     enable Antigravity's `auto` mode (Guardian keeps systempaths confined so
+#     container root cannot write host /proc/sys).
 
 services:
   gemini-unraid-manager-guardian:
@@ -48,13 +51,19 @@ services:
     #   context: /mnt/user/appdata/gemini-unraid-manager-src
     #   args:
     #     GEMINI_CLI_VERSION: latest
-    #     AGY_VERSION: ""
+    #     AGY_URL: ""
     container_name: gemini-unraid-manager
     hostname: gemini-unraid-manager
     depends_on:
       - gemini-unraid-manager-guardian
     restart: unless-stopped
     privileged: false
+    # Raw-socket opt-in only: uncomment to allow `agy` Auto mode sandbox
+    # (do NOT add `systempaths=unconfined` when running behind Guardian, as it
+    # unmasks host /proc/sys & /proc/sysrq-trigger):
+    # security_opt:
+    #   - seccomp=unconfined
+    #   - systempaths=unconfined
     stdin_open: true
     tty: true
     mem_limit: 6g

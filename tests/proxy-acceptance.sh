@@ -362,8 +362,8 @@ if doc_out=$(raw exec "$CA_MGR" doctor --plain 2>&1); then
   if printf '%s\n' "$doc_out" | grep -q 'Sensitive file permissions: private' \
      && printf '%s\n' "$doc_out" | grep -q 'Docker access: guardian socket proxy' \
      && printf '%s\n' "$doc_out" | grep -q 'Audit log: active (Docker logs + guardian/Unraid syslog' \
-     && printf '%s\n' "$doc_out" | grep -q '7/7 checks passed'; then
-    pass "fresh CA manager doctor passes with 0 FAILs (perms, guardian, audit, 7/7 guard)"
+     && printf '%s\n' "$doc_out" | grep -q '9/9 checks passed'; then
+    pass "fresh CA manager doctor passes with 0 FAILs (perms, guardian, audit, 9/9 guard)"
   else
     fail "fresh CA manager doctor missing expected OK lines: $doc_out"
   fi
