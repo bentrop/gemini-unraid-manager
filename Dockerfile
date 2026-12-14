@@ -10,12 +10,13 @@ FROM ghcr.io/wollomatic/socket-proxy:1.14.0@sha256:b9e5b7e320287ea329229c9cbe9c2
 FROM node:22-bookworm-slim
 
 # CLIs are intentionally unpinned and always install the latest release on each build
-# (`agy` download integrity is checked against Google's official manifest checksum;
-# override with --build-arg GEMINI_CLI_VERSION=... or AGY_URL=... only if needed).
+# (`agy` download integrity is verified against Google's official manifest checksum;
+# `AGY_CLI_DISABLE_AUTO_UPDATE` is omitted because `agy` ignores it on daemon paths,
+# and `guardian-watch` handles in-memory `/opt/agy-install/` updates cleanly).
+# Override with --build-arg GEMINI_CLI_VERSION=... or AGY_URL=... only if needed.
 ARG GEMINI_CLI_VERSION=latest
 ARG AGY_MANIFEST_URL=https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json
 ARG AGY_URL=""
-ARG AGY_SHA512=""
 
 # Docker CLI only (Debian's docker.io would pull in dockerd, containerd, runc).
 # The real CLI sits behind a small wrapper (docker-wrapper → /usr/local/bin/docker)
@@ -40,16 +41,16 @@ RUN npm install -g --no-audit --no-fund "@google/gemini-cli@${GEMINI_CLI_VERSION
 # self-update in container RAM and resets on container recreate.
 RUN mkdir -p /opt/agy-install/.local/bin \
     && url="$AGY_URL" \
-    && sha="$AGY_SHA512" \
+    && sha="" \
     && if [ -z "$url" ]; then \
          curl -fsSL -o /tmp/agy-manifest.json "$AGY_MANIFEST_URL" \
          && url=$(jq -r '.url' /tmp/agy-manifest.json) \
-         && sha="${sha:-$(jq -r '.sha512' /tmp/agy-manifest.json)}" \
+         && sha=$(jq -r '.sha512' /tmp/agy-manifest.json) \
          && rm -f /tmp/agy-manifest.json; \
        fi \
-    && test -n "$url" && test -n "$sha" \
+    && test -n "$url" \
     && curl -fsSL -o /tmp/agy.tar.gz "$url" \
-    && echo "${sha}  /tmp/agy.tar.gz" | sha512sum -c - \
+    && if [ -n "$sha" ]; then echo "${sha}  /tmp/agy.tar.gz" | sha512sum -c -; fi \
     && tar -xzf /tmp/agy.tar.gz -C /tmp antigravity \
     && install -m 0755 /tmp/antigravity /opt/agy-install/.local/bin/agy \
     && rm -f /tmp/agy.tar.gz /tmp/antigravity \

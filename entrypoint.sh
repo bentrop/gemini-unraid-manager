@@ -126,7 +126,7 @@ sync_agy_settings_and_mode() {
   local agy_cfg="$agy_dir/settings.json"
   local agy_stamp_file="$agy_dir/.gemini-unraid-manager-settings-version"
   local mode_pref_file="${AGY_AGENT_MODE_FILE:-$h/.gemini/.gum-agent-mode}"
-  local agy_target_ver=8
+  local agy_target_ver=9
   local agy_stamp=0 missing=""
 
   mkdir -p "$h/.gemini" "$agy_dir"

@@ -2,6 +2,21 @@
 
 All notable changes to `gemini-unraid-manager` are documented here.
 
+## 0.5.2 (2026-12-14)
+
+Bug-fix and reliability release following live soak testing of `v0.5.1` (Community Applications target remains `v0.6.0`; support is via [GitHub Issues](https://github.com/bentrop/gemini-unraid-manager/issues)).
+
+- **Remote Control TURN relay watchdog & pending-approval inspection:**
+  - **`agy-remote-daemon`:** Tracks `agy` CLI log byte offsets and watches for repeated `turnc ... broken pipe` / `Fail to refresh permissions` errors (default threshold: `3`, cooldown: `300` s). Automatically recycles `agy remote-control serve` without unregistering or losing conversation history, clears stale remote pending markers, and logs one clear line when recovering (or `relay-degraded` when blocked by firewall/cooldown).
+  - **`gemini-audit` & `gemini-config pending [--cancel]`:** Tracks in-flight and guard-prompted tool calls in RAM (`/dev/shm/gemini-audit/pending/`) so `gemini-config pending` shows which session is waiting for approval and why, and `gemini-config pending --cancel` clears stuck Remote Control prompts and reconnects the relay cleanly without restarting the container or approving pending calls.
+  - **`doctor`:** Turns Remote Control `[WARN]` whenever TURN relay errors appear (from `relay-degraded:` state or log offsets) and warns on long-waiting pending approvals.
+- **Quote-aware `gemini-guard` redirect/pipe check & `sqlite3 -readonly`:**
+  - Replaced naive substring redirect/pipe scanning with a quote-aware shell lexer (respecting single quotes, double quotes, `$'...'`, and escaped `\>`) while preserving inspection of embedded `"$(...)"`, unclosed quotes, `\\>`, and `sh -c` / `bash -c` nested commands. Quoted SQL comparisons such as `host sqlite3 -readonly ... "SELECT ... WHERE Date >= '2026-12-01';"` no longer trigger false redirect prompts.
+  - Added `command(host sqlite3 -readonly)` to `agy/settings.json` (and Auto read-only `BypassSandbox` optimization in `gemini-guard`), paired with an explicit `gemini-guard` ask-tier guard against mutating `sqlite3` flags/dot-commands/SQL (`-cmd`, `-init`, `.shell`, `.output`, `.once`, `.save`, `.open`, `ATTACH`, `load_extension()`, `writefile()`).
+- **`tests/prompt-budget.sh` & cleanup:**
+  - Prints exact denied `read_file(...)` (and `cmd(...)`) target paths right in both `Totals (...)` and `--compare-auto` summary lines (`Read prompts:` / `Command prompts:`).
+  - Removed unused `AGY_SHA512` arg from `Dockerfile` and docs (keeping automatic official manifest checksum verification for unpinned latest `agy` builds and clearly documenting `AGY_CLI_DISABLE_AUTO_UPDATE` omission), and kept all `v0.6.0` CA / GitHub Issues docs consistent.
+
 ## 0.5.1 (2026-12-14)
 
 Bug-fix release following live verification of `v0.5.0` (Community Applications target remains `v0.6.0`).

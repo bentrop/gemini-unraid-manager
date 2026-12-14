@@ -2293,7 +2293,7 @@ fi
 mkdir -p "$EP/sparse-auto/.gemini/antigravity-cli"
 jq 'del(.agentMode)' "$ROOT/agy/settings.json" > "$EP/sparse-auto/.gemini/antigravity-cli/settings.json"
 printf 'auto\n' > "$EP/sparse-auto/.gemini/.gum-agent-mode"
-printf '8\n' > "$EP/sparse-auto/.gemini/antigravity-cli/.gemini-unraid-manager-settings-version"
+printf '9\n' > "$EP/sparse-auto/.gemini/antigravity-cli/.gemini-unraid-manager-settings-version"
 PATH="$ROOT:$TMP/bin:$PATH" ENTRYPOINT_SETTINGS_ONLY=1 ENTRYPOINT_HOME="$EP/sparse-auto" GEMINI_MD_SHARE="$ROOT" \
   AGY_SANDBOX_PROBE_OVERRIDE=ok AGY_SANDBOX_STATUS_FILE="$TMP/ep-sa.sb" AGY_NO_USERNS_FILE="$TMP/ep-sa.nu" \
   bash "$ROOT/entrypoint.sh" >/dev/null
@@ -2470,6 +2470,269 @@ if HEALTHCHECK_SKIP_GUARDIAN=1 HEALTHCHECK_PS_FILE="$HC_TMP/ps-dead-daemon" AGY_
   fail "healthcheck should fail when both serve and agy-remote-daemon are dead"
 else
   pass "healthcheck fails when agy-remote-daemon is missing during reload"
+fi
+
+# ── v0.5.2: quote-aware redirect/pipe guard, sqlite3 -readonly, relay watchdog, pending, prompt-budget summary ──
+echo "guard: quote-aware redirects/pipes and sqlite3 -readonly"
+expect_allowed "host sqlite3 -readonly /mnt/user/appdata/radarr/radarr.db \"SELECT h.Date FROM History h WHERE mm.Title IN ('Wonka', 'Dune') AND h.Date >= '2026-12-01' AND h.Id <= 100 AND h.EventType <> 3 ORDER BY h.Date;\""
+expect_allowed 'echo "a > b"'
+expect_allowed "echo 'a >> b'"
+expect_allowed 'echo a \> b'
+expect_allowed 'echo $'\''a > b'\'''
+expect_allowed 'logs plex --grep "error|warn|sh"'
+expect_allowed "host sh -c 'sqlite3 -readonly /db \"SELECT * FROM t WHERE x >= 1;\"'"
+
+expect_ask 'echo x >f' "redirects command output"
+expect_ask 'echo "a" > f' "redirects command output"
+expect_ask 'docker ps 2>f' "redirects command output"
+expect_ask 'docker ps ">" > /workspace/out.txt' "redirects command output"
+expect_ask 'echo "a > b" > /workspace/out.txt' "redirects command output"
+expect_ask 'echo a \\> /workspace/out.txt' "redirects command output"
+# shellcheck disable=SC2016 # literal $(...) inside double quotes for gemini-guard
+expect_ask 'echo "$(docker ps > /workspace/out.txt)"' "redirects command output"
+expect_ask 'echo "unclosed > /workspace/out.txt' "redirects command output"
+expect_ask 'host sqlite3 -readonly /tmp/a.db -cmd ".output /tmp/x" "SELECT 1"' "sqlite3"
+expect_ask 'host sqlite3 -readonly /tmp/a.db -init /tmp/x.sql "SELECT 1"' "sqlite3"
+expect_ask 'host sqlite3 -readonly /tmp/a.db ".shell id"' "sqlite3"
+expect_ask 'host sqlite3 -readonly /tmp/a.db ".output /workspace/x"' "sqlite3"
+expect_ask 'host sqlite3 -readonly /tmp/a.db ".once /workspace/x"' "sqlite3"
+expect_ask 'host sqlite3 -readonly /tmp/a.db "ATTACH DATABASE '\''/workspace/x.db'\'' AS x;"' "sqlite3"
+expect_ask 'host sqlite3 -readonly /tmp/a.db "SELECT writefile('\''/workspace/x'\'', '\''a'\'');"' "sqlite3"
+
+# Verify Auto smart bypass works for quoted sqlite3 -readonly and logs --grep "a|b"
+for qro_cmd in \
+  "host sqlite3 -readonly /mnt/user/appdata/radarr/radarr.db \"SELECT * FROM History WHERE Date >= '2026-12-01';\"" \
+  'logs plex --grep "error|warn|sh"'; do
+  out=$(jq -cn --arg c "$qro_cmd" '{hookEventName:"PreToolUse",toolCall:{id:"qro",name:"run_command",args:{CommandLine:$c}}}' \
+    | AGY_SANDBOX_STATUS_FILE="$SB_OK" AGY_NO_USERNS_FILE="$SB_NONE" bash "$ROOT/gemini-guard" 2>/dev/null)
+  if printf '%s' "$out" | jq -e '.decision == "allow" and .overwrite.BypassSandbox == true' >/dev/null; then
+    pass "Auto smart bypass allows quoted read-only command: $qro_cmd"
+  else
+    fail "Auto smart bypass failed on quoted read-only command ($qro_cmd): $out"
+  fi
+done
+
+echo "agy-remote-daemon: TURN relay watchdog & doctor relay WARN"
+RC2="$TMP/rc-relay"
+mkdir -p "$RC2/logs" "$RC2/audit/pending"
+: > "$RC2/rc.log"
+: > "$RC2/logs/cli-20261214.log"
+cat > "$RC2/fake-agy" <<EOF
+#!/bin/bash
+printf '%s\n' "\$*" >> "$RC2/rc.log"
+case "\${1:-}" in
+  --version) echo "1.5.30" ;;
+  remote-control)
+    case "\${2:-}" in
+      status)
+        if [ -f "$RC2/running" ]; then
+          echo "Remote control daemon is running"
+          exit 0
+        fi
+        echo "Remote control daemon is not running"
+        exit 1 ;;
+      start)
+        : > "$RC2/running"
+        echo "Started"
+        exit 0 ;;
+      stop)
+        rm -f "$RC2/running"
+        exit 0 ;;
+    esac ;;
+esac
+EOF
+chmod +x "$RC2/fake-agy"
+printf '{"sess":"sess_r1","short":"sess_r1","call":"c1","tool":"run_command","what":"host df","source":"remote","ts":100}\n' > "$RC2/audit/pending/sess_r1__c1.json"
+printf '{"sess":"sess_c1","short":"sess_c1","call":"c2","tool":"run_command","what":"host df","source":"console","ts":100}\n' > "$RC2/audit/pending/sess_c1__c2.json"
+
+AGY_BIN="$RC2/fake-agy" AGY_RC_CHECK_INTERVAL=1 AGY_RC_RETRY_INTERVAL=1 \
+  AGY_RC_SKIP_PID_CHECK=1 AGY_RC_LOG_DIR="$RC2/logs" AGY_RC_OFFSETS_FILE="$RC2/offsets" \
+  AGY_RC_RELAY_THRESHOLD=3 AGY_RC_RELAY_COOLDOWN=300 GEMINI_AUDIT_STATE="$RC2/audit" \
+  AGY_RC_READY_FILE="$RC2/ready" AGY_RC_STATUS_FILE="$RC2/status" \
+  bash "$ROOT/agy-remote-daemon" "test-inst" > "$RC2/daemon.out" 2>&1 &
+RC2_PID=$!
+for _ in $(seq 40); do [ "$(cat "$RC2/status" 2>/dev/null || true)" = "ok" ] && break; sleep 0.2; done
+start_n1=$(grep -c '^remote-control start' "$RC2/rc.log" || true)
+
+printf '15:52:52 turnc ERROR: Fail to refresh permissions: write tcp4 172.19.0.46:49318->74.125.247.130:3478: write: broken pipe\n' >> "$RC2/logs/cli-20261214.log"
+printf '15:54:52 turnc ERROR: Fail to refresh permissions: write tcp4 172.19.0.46:49318->74.125.247.130:3478: write: broken pipe\n' >> "$RC2/logs/cli-20261214.log"
+for _ in $(seq 30); do
+  case "$(cat "$RC2/status" 2>/dev/null || true)" in relay-degraded:*) break ;; esac
+  sleep 0.2
+done
+start_n2=$(grep -c '^remote-control start' "$RC2/rc.log" || true)
+if [[ "$(cat "$RC2/status" 2>/dev/null || true)" == relay-degraded:* ]] && [ "$start_n2" -eq "$start_n1" ]; then
+  pass "relay watchdog marks relay-degraded below threshold without restarting serve"
+else
+  fail "relay watchdog below-threshold behavior unexpected: status=$(cat "$RC2/status" 2>/dev/null || true) starts=$start_n2/$start_n1"
+fi
+
+# doctor warns while relay-degraded
+doc_rel=$(PATH="$TMP/bin:$PATH" AGENT_CLI=agy AGY_BIN="$RC2/fake-agy" \
+  GEMINI_MD_SHARE="$ROOT" GEMINI_MD_DEST="$QDIR/GEMINI.md" ENVIRONMENT_MD_DEST="$TMP/ENVIRONMENT.md" \
+  AGY_GLOBAL_GEMINI_MD="$QDIR/global/GEMINI.md" AGY_SETTINGS_FILE="$DDIR/agy-settings.json" \
+  AGY_SETTINGS_DEFAULT="$ROOT/agy/settings.json" AGY_HOOKS_FILE="$DDIR/hooks.json" \
+  AGY_SKILLS_DIR="$DDIR/config/skills" AGY_SANDBOX_STATUS_FILE="$SB_OK" AGY_NO_USERNS_FILE="$SB_NONE" \
+  AGY_RC_STATUS_FILE="$RC2/status" AGY_RC_LOG_DIR="$RC2/logs" AGY_RC_OFFSETS_FILE="$RC2/offsets" \
+  GEMINI_AUDIT_STATE="$RC2/audit" DOCTOR_PENDING_GUARD_SEC=9999 DOCTOR_PENDING_ANY_SEC=9999 \
+  DOCKER_SOCK="$TMP/no-sock" MOUNTINFO="$TMP/mountinfo" \
+  bash "$ROOT/doctor" --plain 2>&1 || true)
+if [[ "$doc_rel" == *"[WARN] Remote Control daemon:"*"TURN relay"* ]]; then
+  pass "doctor warns when Remote Control relay-degraded state is active"
+else
+  fail "doctor did not warn on relay-degraded state: $doc_rel"
+fi
+
+# 3rd turnc error triggers clean recycle without unregistering and clears remote pending only
+printf '15:56:52 turnc ERROR: Fail to refresh permissions: write tcp4 172.19.0.46:53708->74.125.247.129:443: write: broken pipe\n' >> "$RC2/logs/cli-20261214.log"
+for _ in $(seq 40); do
+  now_starts=$(grep -c '^remote-control start' "$RC2/rc.log" || true)
+  [ "$now_starts" -gt "$start_n1" ] && [ "$(cat "$RC2/status" 2>/dev/null || true)" = "ok" ] && break
+  sleep 0.2
+done
+now_starts=$(grep -c '^remote-control start' "$RC2/rc.log" || true)
+if [ "$now_starts" -gt "$start_n1" ] \
+   && [ "$(cat "$RC2/status" 2>/dev/null || true)" = "ok" ] \
+   && grep -q 'Remote Control relay appears dead' "$RC2/daemon.out" \
+   && ! grep -qx 'remote-control stop' "$RC2/rc.log" \
+   && [ ! -e "$RC2/audit/pending/sess_r1__c1.json" ] \
+   && [ -e "$RC2/audit/pending/sess_c1__c2.json" ]; then
+  pass "relay watchdog recycles serve at threshold without unregistering and clears remote pending prompts"
+else
+  fail "relay watchdog restart failed: starts=$now_starts status=$(cat "$RC2/status" 2>/dev/null || true) out=$(cat "$RC2/daemon.out")"
+fi
+
+# Cooldown prevents thrashing on continued errors
+for _ in 1 2 3; do
+  printf '15:58:00 turnc ERROR: Fail to refresh permissions: write: broken pipe\n' >> "$RC2/logs/cli-20261214.log"
+done
+for _ in $(seq 30); do
+  case "$(cat "$RC2/status" 2>/dev/null || true)" in relay-degraded:*) break ;; esac
+  sleep 0.2
+done
+cool_starts=$(grep -c '^remote-control start' "$RC2/rc.log" || true)
+if [ "$cool_starts" -eq "$now_starts" ] && [[ "$(cat "$RC2/status" 2>/dev/null || true)" == relay-degraded:* ]]; then
+  pass "relay watchdog respects cooldown and avoids restart thrashing"
+else
+  fail "relay watchdog cooldown failed: starts=$cool_starts/$now_starts status=$(cat "$RC2/status" 2>/dev/null || true)"
+fi
+kill -TERM "$RC2_PID" 2>/dev/null || true
+wait "$RC2_PID" 2>/dev/null || true
+
+# doctor log-offset relay detection even when status file says ok
+printf 'ok\n' > "$RC2/status"
+printf '0\t%s\n' "$RC2/logs/cli-20261214.log" > "$RC2/offsets"
+doc_logrel=$(PATH="$TMP/bin:$PATH" AGENT_CLI=agy AGY_BIN="$RC2/fake-agy" \
+  GEMINI_MD_SHARE="$ROOT" GEMINI_MD_DEST="$QDIR/GEMINI.md" ENVIRONMENT_MD_DEST="$TMP/ENVIRONMENT.md" \
+  AGY_GLOBAL_GEMINI_MD="$QDIR/global/GEMINI.md" AGY_SETTINGS_FILE="$DDIR/agy-settings.json" \
+  AGY_SETTINGS_DEFAULT="$ROOT/agy/settings.json" AGY_HOOKS_FILE="$DDIR/hooks.json" \
+  AGY_SKILLS_DIR="$DDIR/config/skills" AGY_SANDBOX_STATUS_FILE="$SB_OK" AGY_NO_USERNS_FILE="$SB_NONE" \
+  AGY_RC_STATUS_FILE="$RC2/status" AGY_RC_LOG_DIR="$RC2/logs" AGY_RC_OFFSETS_FILE="$RC2/offsets" \
+  GEMINI_AUDIT_STATE="$RC2/audit" DOCTOR_PENDING_GUARD_SEC=9999 DOCTOR_PENDING_ANY_SEC=9999 \
+  DOCKER_SOCK="$TMP/no-sock" MOUNTINFO="$TMP/mountinfo" \
+  bash "$ROOT/doctor" --plain 2>&1 || true)
+if [[ "$doc_logrel" == *"[WARN] Remote Control daemon:"*"cli-20261214.log"* ]]; then
+  pass "doctor scans cli-*.log beyond offsets and warns on turnc relay errors"
+else
+  fail "doctor failed to catch cli-*.log relay errors: $doc_logrel"
+fi
+
+echo "gemini-audit pending tracking, doctor pending WARN, and gemini-config pending [--cancel]"
+PND_ST="$TMP/pnd-state"; mkdir -p "$PND_ST"
+PND_SINK="$TMP/pnd-audit.log"; : > "$PND_SINK"
+PND_ENV="$TMP/pnd-env"; printf 'AUDIT_LOG=true\0' > "$PND_ENV"
+printf '%s' '{"hookEventName":"PreToolUse","conversationId":"11112222-3333-4444-5555-666677778888","toolCall":{"id":"call_p1","name":"run_command","args":{"CommandLine":"host rm -rf /workspace/old"}}}' \
+  | GEMINI_AUDIT_SINK="$PND_SINK" GEMINI_AUDIT_SOCK="$TMP/no.sock" GEMINI_AUDIT_STATE="$PND_ST" GEMINI_AUDIT_ENVIRON="$PND_ENV" GEMINI_AUDIT_SOURCE="remote" \
+    bash "$ROOT/gemini-audit" --guard asks "recursively deletes files" >/dev/null
+printf '%s' '{"hookEventName":"PreToolUse","conversationId":"11112222-3333-4444-5555-666677778888","toolCall":{"id":"call_p1","name":"run_command","args":{"CommandLine":"host rm -rf /workspace/old"}}}' \
+  | GEMINI_AUDIT_SINK="$PND_SINK" GEMINI_AUDIT_SOCK="$TMP/no.sock" GEMINI_AUDIT_STATE="$PND_ST" GEMINI_AUDIT_ENVIRON="$PND_ENV" GEMINI_AUDIT_SOURCE="remote" \
+    bash "$ROOT/gemini-audit" >/dev/null
+p_file="$PND_ST/pending/11112222-3333-4444-5555-666677778888__call_p1.json"
+if [ -f "$p_file" ] && jq -e '.guard == "asks" and .source == "remote" and (.reason | contains("recursively deletes"))' "$p_file" >/dev/null; then
+  pass "gemini-audit records guard asks + PreToolUse into RAM pending file cleanly"
+else
+  fail "gemini-audit pending write failed: $(cat "$p_file" 2>/dev/null || true)"
+fi
+
+# Age the pending file to verify doctor Pending approval WARN
+old_ts=$(( $(date +%s) - 60 ))
+jq -c --argjson ts "$old_ts" '.ts = $ts' "$p_file" > "$p_file.tmp" && mv -f "$p_file.tmp" "$p_file"
+doc_pnd=$(PATH="$TMP/bin:$PATH" AGENT_CLI=agy REMOTE_CONTROL=false GEMINI_MD_SHARE="$ROOT" \
+  GEMINI_MD_DEST="$QDIR/GEMINI.md" ENVIRONMENT_MD_DEST="$TMP/ENVIRONMENT.md" \
+  AGY_GLOBAL_GEMINI_MD="$QDIR/global/GEMINI.md" AGY_SETTINGS_FILE="$DDIR/agy-settings.json" \
+  AGY_SETTINGS_DEFAULT="$ROOT/agy/settings.json" AGY_HOOKS_FILE="$DDIR/hooks.json" \
+  AGY_SKILLS_DIR="$DDIR/config/skills" AGY_SANDBOX_STATUS_FILE="$SB_OK" AGY_NO_USERNS_FILE="$SB_NONE" \
+  GEMINI_AUDIT_STATE="$PND_ST" DOCKER_SOCK="$TMP/no-sock" MOUNTINFO="$TMP/mountinfo" \
+  bash "$ROOT/doctor" --plain 2>&1 || true)
+if [[ "$doc_pnd" == *"[WARN] Pending approval: session 11112222 (remote)"*"gemini-config pending --cancel"* ]]; then
+  pass "doctor warns when a guard approval prompt waits in pending state"
+else
+  fail "doctor pending approval warn unexpected: $doc_pnd"
+fi
+
+# Console pending entry + gemini-config pending list & --cancel
+printf '%s' '{"hookEventName":"PreToolUse","conversationId":"aaaa1111-bbbb-cccc-dddd-eeeeffff0000","toolCall":{"id":"call_c1","name":"run_command","args":{"CommandLine":"docker rm test"}}}' \
+  | GEMINI_AUDIT_SINK="$PND_SINK" GEMINI_AUDIT_SOCK="$TMP/no.sock" GEMINI_AUDIT_STATE="$PND_ST" GEMINI_AUDIT_ENVIRON="$PND_ENV" GEMINI_AUDIT_SOURCE="console" \
+    bash "$ROOT/gemini-audit" --guard asks "deletes Docker containers" >/dev/null
+pend_out=$(GEMINI_AUDIT_STATE="$PND_ST" GEMINI_CONFIG_NO_RELOAD=1 bash "$ROOT/gemini-config" pending 2>&1)
+if [[ "$pend_out" == *"WAITING FOR APPROVAL (gemini-guard)"* ]] \
+   && [[ "$pend_out" == *"session 11112222 (remote,"* ]] \
+   && [[ "$pend_out" == *"full session id: 11112222-3333-4444-5555-666677778888"* ]]; then
+  pass "gemini-config pending lists remote & console prompts clearly"
+else
+  fail "gemini-config pending list output unexpected: $pend_out"
+fi
+canc_out=$(GEMINI_AUDIT_STATE="$PND_ST" GEMINI_CONFIG_NO_RELOAD=1 bash "$ROOT/gemini-config" pending --cancel 2>&1)
+if [[ "$canc_out" == *"Cleared 1 pending Remote Control prompt"* ]] \
+   && [ ! -e "$p_file" ] \
+   && [ -e "$PND_ST/pending/aaaa1111-bbbb-cccc-dddd-eeeeffff0000__call_c1.json" ]; then
+  pass "gemini-config pending --cancel clears remote prompts only and keeps console prompts"
+else
+  fail "gemini-config pending --cancel failed: $canc_out"
+fi
+
+# PostToolUse clears pending file
+printf '%s' '{"hookEventName":"PostToolUse","conversationId":"aaaa1111-bbbb-cccc-dddd-eeeeffff0000","toolCall":{"id":"call_c1","name":"run_command","args":{"CommandLine":"docker rm test"}}}' \
+  | GEMINI_AUDIT_SINK="$PND_SINK" GEMINI_AUDIT_SOCK="$TMP/no.sock" GEMINI_AUDIT_STATE="$PND_ST" GEMINI_AUDIT_ENVIRON="$PND_ENV" GEMINI_AUDIT_SOURCE="console" \
+    bash "$ROOT/gemini-audit" >/dev/null
+if [ ! -e "$PND_ST/pending/aaaa1111-bbbb-cccc-dddd-eeeeffff0000__call_c1.json" ]; then
+  pass "gemini-audit PostToolUse removes pending entry"
+else
+  fail "gemini-audit PostToolUse did not clear pending entry"
+fi
+
+# Reject invalid args on gemini-config pending
+set +e
+GEMINI_AUDIT_STATE="$PND_ST" bash "$ROOT/gemini-config" pending --bogus >/dev/null 2>&1
+prc=$?
+set -e
+if [ "$prc" -eq 64 ]; then pass "gemini-config pending rejects invalid argument (exit 64)"; else fail "gemini-config pending bad arg rc=$prc"; fi
+
+echo "prompt-budget.sh: prints exact read_file target in Totals & Comparison summary"
+if [[ "$pb3_out" == *"Totals ("*"): "*"read_file prompts=3 [read_file(/host/boot/config/plugins/compose.manager.plg), read_file(/host/boot/config/ident.cfg)]"* ]]; then
+  pass "prompt-budget.sh prints exact read_file paths right in Totals summary"
+else
+  fail "prompt-budget.sh Totals missing read_file details: $pb3_out"
+fi
+cat > "$PB4/fake-agy-read-cmp" <<'EOF'
+#!/usr/bin/env bash
+if [ "${PROMPT_BUDGET_MODE:-}" = "auto" ]; then
+  printf '{"status":"SUCCESS","num_turns":1,"denied_actions":[]}\n'
+elif [[ "$*" == *"How full are the disks"* ]]; then
+  printf '%s\n' '{"event":"step_update","step_update":{"step_index":0,"step_type":"tool","state":"DENIED","tool_info":{"name":"read_file","parameters":{"Path":"/host/boot/config/disk.cfg"},"error":{"type":"PERMISSION_DENIED","message":"denied"}}}}'
+  printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","num_turns":1,"denied_actions":[{"tool":"read_file","display_name":"ReadFile"}]}}'
+else
+  printf '{"status":"SUCCESS","num_turns":1,"denied_actions":[]}\n'
+fi
+EOF
+chmod +x "$PB4/fake-agy-read-cmp"
+pb_rcmp=$(PROMPT_BUDGET_AGY_BIN="$PB4/fake-agy-read-cmp" AGY_SETTINGS_FILE="$PB4/settings.json" \
+  AGY_SANDBOX_STATUS_FILE="$SB_OK" AGY_NO_USERNS_FILE="$SB_NONE" \
+  bash "$ROOT/tests/prompt-budget.sh" --compare-auto 2>&1)
+if [[ "$pb_rcmp" == *"Read prompts: default=[read_file(/host/boot/config/disk.cfg)] | auto=[none]"* ]]; then
+  pass "prompt-budget.sh --compare-auto prints exact Read prompts summary line"
+else
+  fail "prompt-budget.sh --compare-auto missing Read prompts line: $pb_rcmp"
 fi
 
 # ── tmux.conf validation ─────────────────────────────────────────────────────

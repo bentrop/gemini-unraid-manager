@@ -14,8 +14,15 @@
 #               unregistering the instance.
 #
 # Status file ($AGY_RC_STATUS_FILE, default /run/agy-remote-daemon.status):
-#   "ok" | "waiting-login" | "auth-expired: <msg>" | "error: <msg>"
-#   Read by `doctor` and `gemini-login --status/--warn`.
+#   "ok" | "reloading" | "waiting-login" | "auth-expired: <msg>"
+#   | "relay-degraded: <msg>" | "error: <msg>"
+#   Read by `doctor`, `healthcheck`, and `gemini-login --status/--warn`.
+#
+# Relay watchdog: monitors $AGY_RC_LOG_DIR/cli-*.log beyond the byte offsets
+# snapshotted when `serve` starts. When repeated TURN relay errors
+# (`turnc ... broken pipe` / `Fail to refresh permissions`) appear while
+# signaling is still up, restarts `agy remote-control serve` cleanly (without
+# calling `agy remote-control stop`, so registration and conversations survive).
 #
 # IMPORTANT: Never invoke `agy remote-control serve --help` — it ignores `--help`
 # and starts a second blocking `serve` process.
@@ -42,8 +49,18 @@ MAX_FAILS="${AGY_RC_MAX_FAILS:-0}"   # 0 = keep retrying (e.g. while waiting for
 AGY_BIN="${AGY_BIN:-agy}"
 READY_FILE="${AGY_RC_READY_FILE:-/run/agy-remote-daemon.ready}"
 STATUS_FILE="${AGY_RC_STATUS_FILE:-/run/agy-remote-daemon.status}"
+LOG_DIR="${AGY_RC_LOG_DIR:-/root/.gemini/antigravity-cli/log}"
+OFFSETS_FILE="${AGY_RC_OFFSETS_FILE:-/run/agy-remote-daemon.offsets}"
+RELAY_WATCHDOG="${AGY_RC_RELAY_WATCHDOG:-true}"
+RELAY_THRESHOLD="${AGY_RC_RELAY_THRESHOLD:-3}"
+RELAY_COOLDOWN="${AGY_RC_RELAY_COOLDOWN:-300}"
+PENDING_DIR="${GEMINI_AUDIT_STATE:-/dev/shm/gemini-audit}/pending"
+RELAY_ERR_RE='turnc.*(fail to refresh permissions|broken pipe|connection reset by peer|use of closed network connection)'
 SLEEP_PID=""
 RELOAD_REQUESTED=false
+declare -A LOG_OFFSETS=()
+RELAY_ERR_COUNT=0
+RELAY_ERR_FILE=""
 
 set_status() {
   local tmp="${STATUS_FILE}.tmp.$$"
@@ -52,6 +69,60 @@ set_status() {
   else
     rm -f "$tmp" 2>/dev/null || true
   fi
+}
+
+snapshot_log_offsets() {
+  local tmp="${OFFSETS_FILE}.tmp.$$" f sz
+  LOG_OFFSETS=()
+  : > "$tmp" 2>/dev/null || true
+  if [ -d "$LOG_DIR" ]; then
+    for f in "$LOG_DIR"/cli-*.log; do
+      [ -e "$f" ] || continue
+      sz=$(stat -c '%s' "$f" 2>/dev/null || wc -c < "$f" 2>/dev/null || echo 0)
+      case "$sz" in ''|*[!0-9]*) sz=0 ;; esac
+      LOG_OFFSETS["$f"]="$sz"
+      printf '%s\t%s\n' "$sz" "$f" >> "$tmp" 2>/dev/null || true
+    done
+  fi
+  if [ -f "$tmp" ]; then
+    mv -f "$tmp" "$OFFSETS_FILE" 2>/dev/null || rm -f "$tmp"
+  fi
+}
+
+scan_new_relay_errors() {
+  local f sz off c
+  RELAY_ERR_COUNT=0
+  RELAY_ERR_FILE=""
+  [ -d "$LOG_DIR" ] || return 0
+  for f in "$LOG_DIR"/cli-*.log; do
+    [ -r "$f" ] || continue
+    sz=$(stat -c '%s' "$f" 2>/dev/null || wc -c < "$f" 2>/dev/null || echo 0)
+    case "$sz" in ''|*[!0-9]*) sz=0 ;; esac
+    off="${LOG_OFFSETS[$f]:-0}"
+    if [ "$sz" -lt "$off" ]; then
+      off=0
+      LOG_OFFSETS["$f"]=0
+    fi
+    if [ "$sz" -gt "$off" ]; then
+      c=$(tail -c +"$((off + 1))" "$f" 2>/dev/null | grep -iEc -- "$RELAY_ERR_RE" || true)
+      case "$c" in ''|*[!0-9]*) c=0 ;; esac
+      if [ "$c" -gt 0 ]; then
+        RELAY_ERR_COUNT=$((RELAY_ERR_COUNT + c))
+        RELAY_ERR_FILE=$(basename "$f")
+      fi
+    fi
+  done
+}
+
+clear_remote_pending() {
+  local f
+  [ -d "$PENDING_DIR" ] || return 0
+  for f in "$PENDING_DIR"/*.json; do
+    [ -f "$f" ] || continue
+    if jq -e '.source == "remote"' "$f" >/dev/null 2>&1; then
+      rm -f "$f" 2>/dev/null || true
+    fi
+  done
 }
 
 status_pid() {
@@ -77,7 +148,7 @@ terminate_serve() {
 
 stop_daemon() {
   if [ -n "$SLEEP_PID" ]; then kill -TERM "$SLEEP_PID" 2>/dev/null || true; fi
-  rm -f "$READY_FILE" "$STATUS_FILE" 2>/dev/null || true
+  rm -f "$READY_FILE" "$STATUS_FILE" "$OFFSETS_FILE" 2>/dev/null || true
   terminate_serve
   exit 0
 }
@@ -116,29 +187,74 @@ sleep_interruptible() {
 }
 
 cd /workspace 2>/dev/null || true
-rm -f "$READY_FILE" "$STATUS_FILE" 2>/dev/null || true
+rm -f "$READY_FILE" "$STATUS_FILE" "$OFFSETS_FILE" 2>/dev/null || true
+snapshot_log_offsets
 
 fails=0
 started_once=false
+last_relay_restart=0
+relay_degraded_logged=false
 while true; do
   if [ "$RELOAD_REQUESTED" = true ]; then
     RELOAD_REQUESTED=false
     set_status "reloading"
     echo "Remote Control daemon reloading settings for '$NAME'..."
     terminate_serve
+    clear_remote_pending
+    snapshot_log_offsets
+    relay_degraded_logged=false
     sleep 0.3
   elif is_running; then
     if [ "$started_once" = false ]; then
       echo "Remote Control daemon is running as '$NAME' (https://antigravity.google.com)."
       started_once=true
       touch "$READY_FILE" 2>/dev/null || true
+      snapshot_log_offsets
     fi
-    set_status "ok"
-    fails=0
-    sleep_interruptible "$CHECK_INTERVAL"
-    continue
+    if [ "$RELAY_WATCHDOG" != "false" ]; then
+      scan_new_relay_errors
+      if [ "$RELAY_ERR_COUNT" -ge "$RELAY_THRESHOLD" ]; then
+        now=$(date +%s)
+        if [ "$last_relay_restart" -eq 0 ] || [ $((now - last_relay_restart)) -ge "$RELAY_COOLDOWN" ]; then
+          echo "Remote Control relay appears dead (${RELAY_ERR_COUNT} turnc error(s) in ${RELAY_ERR_FILE:-cli log}); restarting serve for '$NAME' (conversations are preserved)."
+          set_status "reloading"
+          terminate_serve
+          clear_remote_pending
+          snapshot_log_offsets
+          last_relay_restart="$now"
+          relay_degraded_logged=false
+          sleep 0.3
+        else
+          rem=$(( RELAY_COOLDOWN - (now - last_relay_restart) ))
+          set_status "relay-degraded: ${RELAY_ERR_COUNT} turnc error(s) in ${RELAY_ERR_FILE:-cli log} (next auto-restart in ${rem}s)"
+          if [ "$relay_degraded_logged" = false ]; then
+            echo "Remote Control relay still degraded (${RELAY_ERR_COUNT} turnc error(s) in ${RELAY_ERR_FILE:-cli log}); outbound TURN ports 3478/443 may be blocked; next auto-restart in ${rem}s." >&2
+            relay_degraded_logged=true
+          fi
+          sleep_interruptible "$CHECK_INTERVAL"
+          continue
+        fi
+      elif [ "$RELAY_ERR_COUNT" -gt 0 ]; then
+        set_status "relay-degraded: ${RELAY_ERR_COUNT} turnc error(s) in ${RELAY_ERR_FILE:-cli log} (auto-restart at ${RELAY_THRESHOLD})"
+        fails=0
+        sleep_interruptible "$CHECK_INTERVAL"
+        continue
+      else
+        set_status "ok"
+        relay_degraded_logged=false
+        fails=0
+        sleep_interruptible "$CHECK_INTERVAL"
+        continue
+      fi
+    else
+      set_status "ok"
+      fails=0
+      sleep_interruptible "$CHECK_INTERVAL"
+      continue
+    fi
   fi
 
+  snapshot_log_offsets
   out=$("$AGY_BIN" remote-control start --name "$NAME" 2>&1)
   rc=$?
   if [ "$rc" -eq 0 ]; then

@@ -202,25 +202,130 @@ read -r -d '' FORMAT <<'JQ'
        elif $ev == "PostToolUse" or $ev == "AfterTool" or $ev == "PostToolUseFailure" then "outcome-" + $c
        elif $ev == "PreToolUse" or $ev == "BeforeTool" then "wants-" + $c
        else "-" end),
-    $line
+    $line,
+    ({
+      sess: ($sess | clean),
+      short: ($sess | clean | .[0:8]),
+      call: ($call | clean),
+      tool: (if $tool != "" then ($tool | clean | short(60)) else "-" end),
+      what: ($what | tostring | clean | redact | cut(300)),
+      guard: $guard,
+      reason: (if $guard != "" then ($greason | clean | redact | cut(300)) else "" end)
+    } | tojson)
 JQ
+
+detect_source() {
+  if [ ! "$0" -ef /usr/local/bin/gemini-audit ] && [ -n "${GEMINI_AUDIT_SOURCE:-}" ]; then
+    printf '%s\n' "$GEMINI_AUDIT_SOURCE"
+    return 0
+  fi
+  local p=$$ depth=0 cmdline="" ppid=""
+  while [ "$depth" -lt 5 ] && [ -n "$p" ] && [ "$p" -gt 1 ] 2>/dev/null; do
+    if [ -r "/proc/$p/cmdline" ]; then
+      cmdline=$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null || true)
+      case "$cmdline" in
+        *remote-control*) printf 'remote\n'; return 0 ;;
+        *tmux*|*gemini-session*) printf 'console\n'; return 0 ;;
+      esac
+    fi
+    ppid=$(awk -F') ' 'NF>=2{split($2,a," "); print a[2]}' "/proc/$p/stat" 2>/dev/null || true)
+    [ -n "$ppid" ] && [ "$ppid" != "$p" ] || break
+    p="$ppid"
+    depth=$((depth + 1))
+  done
+  printf 'unknown\n'
+}
 
 out=$(printf '%s' "$input" | jq -r \
   --arg guard "$guard_decision" --arg greason "$guard_reason" \
   "$FORMAT" 2>/dev/null) || out=""
-dedup="" line=""
-{ IFS= read -r dedup; IFS= read -r line; } <<< "$out"
+dedup="" line="" meta_json=""
+{ IFS= read -r dedup; IFS= read -r line; IFS= read -r meta_json; } <<< "$out"
 
 # Small RAM dedup state so duplicate hook invocations for the same call log once.
+PENDING="$STATE/pending"
 if [ -n "$line" ] && mkdir -p "$STATE" 2>/dev/null; then
+  chmod 700 "$STATE" 2>/dev/null || true
   if [ "$evname" = "SessionStart" ] || [ $((RANDOM % 200)) -eq 0 ]; then
-    find "$STATE" -mindepth 1 -mmin +60 -delete 2>/dev/null || true
+    find "$STATE" -mindepth 1 -maxdepth 1 -type d ! -name pending -mmin +60 -delete 2>/dev/null || true
+    find "$STATE" -mindepth 1 -maxdepth 1 -type f -name 'blocked-*' -mmin +60 -delete 2>/dev/null || true
+    [ -d "$PENDING" ] && find "$PENDING" -maxdepth 1 -type f -mmin +1440 -delete 2>/dev/null || true
   fi
   if [ -n "$dedup" ] && [ "$dedup" != "-" ]; then
     if ! mkdir "$STATE/$dedup" 2>/dev/null && [ -d "$STATE/$dedup" ]; then
       emit_hook_reply 0
       exit 0
     fi
+  fi
+fi
+
+# Track in-flight / approval-waiting calls purely in RAM (/dev/shm) so
+# `doctor` and `gemini-config pending` can surface stuck Remote Control prompts.
+if [ "$notice" = 0 ] && [ -n "$meta_json" ] && mkdir -p "$PENDING" 2>/dev/null; then
+  chmod 700 "$PENDING" 2>/dev/null || true
+  sess_raw=$(printf '%s' "$meta_json" | jq -r '.sess // "-"' 2>/dev/null || printf '-')
+  call_raw=$(printf '%s' "$meta_json" | jq -r '.call // ""' 2>/dev/null || true)
+  sess_key=$(printf '%s' "$sess_raw" | tr -cd 'A-Za-z0-9_-')
+  [ -n "$sess_key" ] || sess_key="-"
+  call_key=$(printf '%s' "$call_raw" | tr -cd 'A-Za-z0-9_-')
+  pfile=""
+  [ -n "$call_key" ] && pfile="$PENDING/${sess_key}__${call_key}.json"
+  if [ "$guard_decision" = "blocked" ]; then
+    [ -n "$pfile" ] && rm -f "$pfile" 2>/dev/null || true
+    [ -n "$call_key" ] && : > "$STATE/blocked-${call_key}" 2>/dev/null || true
+  elif [ "$guard_decision" = "asks" ]; then
+    if [ -n "$pfile" ]; then
+      src=$(detect_source)
+      now_ts=$(date +%s)
+      prev_ts=$(jq -r '.ts // empty' "$pfile" 2>/dev/null || true)
+      case "$prev_ts" in ''|*[!0-9]*) prev_ts="$now_ts" ;; esac
+      ptmp="${pfile}.tmp.$$"
+      if printf '%s' "$meta_json" | jq -c --arg src "$src" --argjson ts "$prev_ts" '. + {source: $src, ts: $ts}' > "$ptmp" 2>/dev/null && [ -s "$ptmp" ]; then
+        chmod 600 "$ptmp" 2>/dev/null || true
+        mv -f "$ptmp" "$pfile" 2>/dev/null || rm -f "$ptmp"
+      else
+        rm -f "$ptmp" 2>/dev/null || true
+      fi
+    fi
+  else
+    case "$evname" in
+      PreToolUse|BeforeTool)
+        if [ -n "$pfile" ]; then
+          if [ -e "$STATE/blocked-${call_key}" ]; then
+            rm -f "$pfile" 2>/dev/null || true
+          else
+            src=$(detect_source)
+            now_ts=$(date +%s)
+            ptmp="${pfile}.tmp.$$"
+            if [ -f "$pfile" ]; then
+              jq -cs --arg src "$src" --argjson ts "$now_ts" '
+                .[0] as $old | .[1] as $new
+                | $new + {
+                    guard: (if ($old.guard // "") != "" then $old.guard else $new.guard end),
+                    reason: (if ($old.reason // "") != "" then $old.reason else $new.reason end),
+                    source: (if ($old.source // "") != "" and ($old.source != "unknown") then $old.source else $src end),
+                    ts: ($old.ts // $ts)
+                  }
+              ' "$pfile" <(printf '%s\n' "$meta_json") > "$ptmp" 2>/dev/null
+            else
+              printf '%s' "$meta_json" | jq -c --arg src "$src" --argjson ts "$now_ts" '. + {source: $src, ts: $ts}' > "$ptmp" 2>/dev/null
+            fi
+            if [ -s "$ptmp" ]; then
+              chmod 600 "$ptmp" 2>/dev/null || true
+              mv -f "$ptmp" "$pfile" 2>/dev/null || rm -f "$ptmp"
+            else
+              rm -f "$ptmp" 2>/dev/null || true
+            fi
+          fi
+        fi ;;
+      PostToolUse|AfterTool|PostToolUseFailure)
+        [ -n "$pfile" ] && rm -f "$pfile" 2>/dev/null || true
+        [ -n "$call_key" ] && rm -f "$STATE/blocked-${call_key}" 2>/dev/null || true ;;
+      Stop|SessionEnd|SessionStart)
+        if [ -n "$sess_key" ] && [ "$sess_key" != "-" ]; then
+          rm -f "$PENDING/${sess_key}__"*.json 2>/dev/null || true
+        fi ;;
+    esac
   fi
 fi
 

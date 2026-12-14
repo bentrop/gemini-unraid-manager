@@ -93,7 +93,55 @@ AGENT_MODE_PREF="${AGY_AGENT_MODE_FILE:-$(dirname "$(dirname "$AGY_SETTINGS")")/
 GUARD_BIN="${GEMINI_GUARD_BIN:-$BIN_DIR/gemini-guard}"
 SKILLS_DIR="${AGY_SKILLS_DIR:-/root/.gemini/config/skills}"
 RC_STATUS_FILE="${AGY_RC_STATUS_FILE:-/run/agy-remote-daemon.status}"
+AGY_LOG_DIR="${AGY_RC_LOG_DIR:-/root/.gemini/antigravity-cli/log}"
+RC_OFFSETS_FILE="${AGY_RC_OFFSETS_FILE:-/run/agy-remote-daemon.offsets}"
+AUDIT_STATE_DIR="${GEMINI_AUDIT_STATE:-/dev/shm/gemini-audit}"
 GUARDIAN_DIR="${GUARDIAN_DIR:-/run/guardian}"
+RELAY_ERR_RE='turnc.*(fail to refresh permissions|broken pipe|connection reset by peer|use of closed network connection)'
+DR_RELAY_ERRS=0
+DR_RELAY_FILE=""
+
+doctor_scan_relay_errors() {
+  local -A offs=()
+  local use_offs=false sz_col path_col f sz off c
+  DR_RELAY_ERRS=0
+  DR_RELAY_FILE=""
+  [ -d "$AGY_LOG_DIR" ] || return 0
+  if [ -r "$RC_OFFSETS_FILE" ]; then
+    use_offs=true
+    while IFS=$'\t' read -r sz_col path_col; do
+      [ -n "${path_col:-}" ] || continue
+      case "$sz_col" in ''|*[!0-9]*) sz_col=0 ;; esac
+      offs["$path_col"]="$sz_col"
+    done < "$RC_OFFSETS_FILE"
+  fi
+  for f in "$AGY_LOG_DIR"/cli-*.log; do
+    [ -r "$f" ] || continue
+    if [ "$use_offs" = true ]; then
+      sz=$(stat -c '%s' "$f" 2>/dev/null || wc -c < "$f" 2>/dev/null || echo 0)
+      case "$sz" in ''|*[!0-9]*) sz=0 ;; esac
+      off="${offs[$f]:-0}"
+      [ "$sz" -lt "$off" ] && off=0
+      if [ "$sz" -gt "$off" ]; then
+        c=$(tail -c +"$((off + 1))" "$f" 2>/dev/null | grep -iEc -- "$RELAY_ERR_RE" || true)
+        case "$c" in ''|*[!0-9]*) c=0 ;; esac
+        if [ "$c" -gt 0 ]; then
+          DR_RELAY_ERRS=$((DR_RELAY_ERRS + c))
+          DR_RELAY_FILE=$(basename "$f")
+        fi
+      fi
+    else
+      if [ -n "$(find "$f" -maxdepth 0 -mmin -15 2>/dev/null)" ]; then
+        c=$(grep -iEc -- "$RELAY_ERR_RE" "$f" 2>/dev/null || true)
+        case "$c" in ''|*[!0-9]*) c=0 ;; esac
+        if [ "$c" -gt 0 ]; then
+          DR_RELAY_ERRS=$((DR_RELAY_ERRS + c))
+          DR_RELAY_FILE=$(basename "$f")
+        fi
+      fi
+    fi
+  done
+}
 
 # shellcheck source=docker-env
 [ -r "$BIN_DIR/docker-env" ] && . "$BIN_DIR/docker-env"
@@ -142,13 +190,25 @@ if [ "$CI_MODE" = false ]; then
           done
         fi
         if rc_out=$("${AGY_BIN:-agy}" remote-control status 2>&1) && ! printf '%s\n' "$rc_out" | grep -qiE 'not running|stopped|inactive|not installed|not registered|unauthenticated|expired|revoked'; then
-          ok "Remote Control daemon: running as '$rc_name' (https://antigravity.google.com)"
+          case "$rc_state" in
+            relay-degraded:*)
+              warn "Remote Control daemon: running as '$rc_name', but TURN relay errors detected (${rc_state#relay-degraded: }) — watchdog auto-restarts serve; run 'gemini-config reload-remote' to recycle now" ;;
+            *)
+              doctor_scan_relay_errors
+              if [ "$DR_RELAY_ERRS" -gt 0 ]; then
+                warn "Remote Control daemon: running as '$rc_name', but ${DR_RELAY_ERRS} TURN relay error(s) in ${DR_RELAY_FILE} — watchdog auto-restarts serve; run 'gemini-config reload-remote' to recycle now"
+              else
+                ok "Remote Control daemon: running as '$rc_name' (https://antigravity.google.com)"
+              fi ;;
+          esac
         else
           case "$rc_state" in
             reloading)
               info "Remote Control daemon: reloading settings for '$rc_name' (re-run doctor in a few seconds)" ;;
             auth-expired:*)
               fail "Remote Control daemon stopped — Google sign-in expired or revoked (${rc_state#auth-expired: }). Open Console and run /login." ;;
+            relay-degraded:*)
+              warn "Remote Control daemon: TURN relay degraded (${rc_state#relay-degraded: }) — watchdog restarting serve" ;;
             error:*)
               warn "Remote Control daemon error (${rc_state#error: }) — check Docker logs" ;;
             *)
@@ -159,6 +219,31 @@ if [ "$CI_MODE" = false ]; then
     else
       info "Remote Control: disabled (REMOTE_CONTROL=$rc_en, REMOTE_CONTROL_NAME=$rc_name)"
     fi
+  fi
+
+  if [ -d "$AUDIT_STATE_DIR/pending" ]; then
+    p_now=$(date +%s)
+    warn_guard="${DOCTOR_PENDING_GUARD_SEC:-30}"
+    warn_any="${DOCTOR_PENDING_ANY_SEC:-120}"
+    for pf in "$AUDIT_STATE_DIR/pending"/*.json; do
+      [ -f "$pf" ] || continue
+      p_meta=$(jq -r '[(.ts // 0), (.short // "-"), (.source // "unknown"), (.guard // ""), (.tool // "-"), (.what // "")] | @tsv' "$pf" 2>/dev/null || true)
+      [ -n "$p_meta" ] || continue
+      IFS=$'\t' read -r p_ts p_short p_src p_guard p_tool p_what <<< "$p_meta"
+      case "$p_ts" in ''|*[!0-9]*) p_ts="$p_now" ;; esac
+      p_age=$((p_now - p_ts))
+      [ "$p_age" -lt 0 ] && p_age=0
+      if { [ "$p_guard" = "asks" ] && [ "$p_age" -ge "$warn_guard" ]; } || [ "$p_age" -ge "$warn_any" ]; then
+        if [ "$p_age" -ge 3600 ]; then
+          p_age_lbl="$((p_age / 3600))h$(((p_age % 3600) / 60))m"
+        elif [ "$p_age" -ge 60 ]; then
+          p_age_lbl="$((p_age / 60))m$((p_age % 60))s"
+        else
+          p_age_lbl="${p_age}s"
+        fi
+        warn "Pending approval: session $p_short ($p_src) waiting ${p_age_lbl} on $p_tool: $p_what — answer in browser or run 'gemini-config pending --cancel'"
+      fi
+    done
   fi
 fi
 

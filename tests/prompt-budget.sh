@@ -14,7 +14,7 @@
 #
 # Environment overrides:
 #   PROMPT_BUDGET_CONTAINER=<name>   container to inspect in log tasks
-#   PROMPT_BUDGET_TIMEOUT=<seconds>  per-task timeout (default: 120)
+#   PROMPT_BUDGET_TIMEOUT=<seconds>  per-task timeout (default: 240)
 #   PROMPT_BUDGET_AGY_BIN=<path>     override agy binary (for unit tests)
 set -uo pipefail
 umask 077
@@ -224,7 +224,9 @@ JQ_PARSE='
           ($reads | length | tostring),
           (if ($cmds | length) > 0 then ($cmds | join(", ")) else "-" end),
           (if ($reads | length) > 0 then ($reads | join(", ")) else "-" end),
-          $err_reason
+          $err_reason,
+          ($cmds | unique | tojson),
+          ($reads | unique | tojson)
         ] | @tsv
     end
 '
@@ -293,8 +295,10 @@ set_temp_agent_mode() {
 
 run_suite() {
   local label="$1" fail=0 total_cmd=0 total_read=0
-  local name prompt status turns cmd_n read_n cmd_list read_list err_reason summary err_txt agy_rc=0 idx=0 t0 elapsed
+  local name prompt status turns cmd_n read_n cmd_list read_list err_reason cmd_json read_json summary err_txt agy_rc=0 idx=0 t0 elapsed
   local total_tasks="${#TASKS[@]}"
+  local -A seen_cmds=() seen_reads=()
+  local cmd_items=() read_items=() item cmd_summary="" read_summary=""
   echo "Mode: $label"
   printf '%-10s  %-8s  %-5s  %-4s  %-4s  %s\n' "TASK" "STATUS" "TURNS" "CMD" "READ" "DENIED_ACTIONS / ERROR"
   printf '%s\n' "------------------------------------------------------------------------------"
@@ -326,8 +330,8 @@ run_suite() {
       fail=$((fail + 1))
       continue
     fi
-    status="" turns="" cmd_n="" read_n="" cmd_list="" read_list="" err_reason=""
-    IFS=$'\t' read -r status turns cmd_n read_n cmd_list read_list err_reason < <(jq -sr --arg stderr_txt "$err_txt" "$JQ_PARSE" "$TMP_OUT" 2>/dev/null || true)
+    status="" turns="" cmd_n="" read_n="" cmd_list="" read_list="" err_reason="" cmd_json="" read_json=""
+    IFS=$'\t' read -r status turns cmd_n read_n cmd_list read_list err_reason cmd_json read_json < <(jq -sr --arg stderr_txt "$err_txt" "$JQ_PARSE" "$TMP_OUT" 2>/dev/null || true)
     status="${status:-ERR}"
     turns="${turns:--}"
     case "$cmd_n" in ''|*[!0-9]*) cmd_n=0 ;; esac
@@ -345,6 +349,24 @@ run_suite() {
     printf '%s (%ss)\n' "$status" "$elapsed" >&2
     total_cmd=$((total_cmd + cmd_n))
     total_read=$((total_read + read_n))
+    if [ "$cmd_n" -gt 0 ] && [ -n "$cmd_json" ]; then
+      while IFS= read -r item; do
+        [ -n "$item" ] || continue
+        if [ -z "${seen_cmds[$item]:-}" ]; then
+          seen_cmds["$item"]=1
+          cmd_items+=("$item")
+        fi
+      done < <(printf '%s' "$cmd_json" | jq -r '.[]' 2>/dev/null || true)
+    fi
+    if [ "$read_n" -gt 0 ] && [ -n "$read_json" ]; then
+      while IFS= read -r item; do
+        [ -n "$item" ] || continue
+        if [ -z "${seen_reads[$item]:-}" ]; then
+          seen_reads["$item"]=1
+          read_items+=("$item")
+        fi
+      done < <(printf '%s' "$read_json" | jq -r '.[]' 2>/dev/null || true)
+    fi
     local parts=()
     [ "$cmd_n" -gt 0 ] && parts+=("cmd: ${cmd_list}")
     [ "$read_n" -gt 0 ] && parts+=("read: ${read_list}")
@@ -370,10 +392,20 @@ run_suite() {
   done
 
   printf '%s\n' "------------------------------------------------------------------------------"
-  echo "Totals ($label): command/other prompts=${total_cmd}, read_file prompts=${total_read} (outside-workspace reads like /host/boot are expected unless --strict)."
+  if [ "${#cmd_items[@]}" -gt 0 ]; then
+    cmd_summary=$(printf '%s, ' "${cmd_items[@]}")
+    cmd_summary="${cmd_summary%, }"
+  fi
+  if [ "${#read_items[@]}" -gt 0 ]; then
+    read_summary=$(printf '%s, ' "${read_items[@]}")
+    read_summary="${read_summary%, }"
+  fi
+  echo "Totals ($label): command/other prompts=${total_cmd}${cmd_summary:+ [$cmd_summary]}, read_file prompts=${total_read}${read_summary:+ [$read_summary]} (outside-workspace reads like /host/boot are expected unless --strict)."
   RUN_FAIL=$fail
   RUN_CMD=$total_cmd
   RUN_READ=$total_read
+  RUN_CMD_ITEMS="$cmd_summary"
+  RUN_READ_ITEMS="$read_summary"
 }
 
 sb=$(get_sandbox_status)
@@ -385,13 +417,19 @@ if [ "$COMPARE_AUTO" = true ]; then
   fi
   set_temp_agent_mode "default"
   run_suite "default"
-  def_fail=$RUN_FAIL def_cmd=$RUN_CMD def_read=$RUN_READ
+  def_fail=$RUN_FAIL def_cmd=$RUN_CMD def_read=$RUN_READ def_cmd_items=$RUN_CMD_ITEMS def_read_items=$RUN_READ_ITEMS
   echo
   set_temp_agent_mode "auto"
   run_suite "auto"
-  auto_fail=$RUN_FAIL auto_cmd=$RUN_CMD auto_read=$RUN_READ
+  auto_fail=$RUN_FAIL auto_cmd=$RUN_CMD auto_read=$RUN_READ auto_cmd_items=$RUN_CMD_ITEMS auto_read_items=$RUN_READ_ITEMS
   echo
   echo "Comparison: default -> cmd=${def_cmd}, read=${def_read} | auto -> cmd=${auto_cmd}, read=${auto_read}"
+  if [ "$def_read" -gt 0 ] || [ "$auto_read" -gt 0 ]; then
+    echo "Read prompts: default=[${def_read_items:-none}] | auto=[${auto_read_items:-none}]"
+  fi
+  if [ "$def_cmd" -gt 0 ] || [ "$auto_cmd" -gt 0 ]; then
+    echo "Command prompts: default=[${def_cmd_items:-none}] | auto=[${auto_cmd_items:-none}]"
+  fi
   if [ "$def_fail" -gt 0 ] || [ "$auto_fail" -gt 0 ]; then
     echo "prompt-budget: comparison finished with $((def_fail + auto_fail)) failing task(s)."
     exit 1

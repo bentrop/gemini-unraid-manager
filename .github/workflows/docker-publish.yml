@@ -177,10 +177,14 @@ jobs:
             GEMINI_CONFIG_NO_RELOAD=1 gemini-config permission request-review >/dev/null
             GEMINI_CONFIG_NO_RELOAD=1 gemini-config agent-mode default >/dev/null
             GEMINI_CONFIG_NO_RELOAD=1 gemini-config agent-mode auto >/dev/null
+            GEMINI_CONFIG_NO_RELOAD=1 gemini-config pending >/dev/null
             printf '%s\n' '#!/bin/bash' 'echo '\''{"event":"result","result":{"status":"SUCCESS","num_turns":1,"denied_actions":[]}}'\''' > /tmp/fake-agy
             chmod +x /tmp/fake-agy
             PROMPT_BUDGET_AGY_BIN=/tmp/fake-agy bash /usr/local/share/gemini-unraid-manager/tests/prompt-budget.sh --compare-auto
           EOF
+          docker run --rm gemini-unraid-manager:smoke bash -c 'printf "ok\n" > /run/agy-sandbox-status && echo "{\"toolCall\":{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"host sqlite3 -readonly /mnt/user/appdata/app/app.db \\\"SELECT 1 WHERE 2 >= 1;\\\"\"}}}" | gemini-guard --selftest | jq -e ".decision == \"allow\" and .overwrite.BypassSandbox == true"'
+          docker run --rm gemini-unraid-manager:smoke bash -c 'echo "{\"toolCall\":{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"docker ps \\\">\\\" > /workspace/out\"}}}" | gemini-guard --selftest | jq -e ".decision == \"force_ask\""'
+          docker run --rm gemini-unraid-manager:smoke bash -c 'echo "{\"toolCall\":{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"host sqlite3 -readonly /tmp/a.db \\\".shell id\\\"\"}}}" | gemini-guard --selftest | jq -e ".decision == \"force_ask\""'
           docker run --rm gemini-unraid-manager:smoke bash -c 'tmux -f /usr/local/share/gemini-unraid-manager/tmux.conf new-session -d -s cfgtest -c /workspace && tmux kill-server'
           docker run --rm gemini-unraid-manager:smoke bash -c 'echo "{\"toolCall\":{\"name\":\"write_file\",\"args\":{\"Unknown\":\"/host/boot/x\"}}}" | gemini-guard --selftest | jq -e ".decision == \"force_ask\""'
           docker run --rm gemini-unraid-manager:smoke bash -c 'echo "{\"toolCall\":{\"name\":\"edit_file\",\"args\":{\"Path\":\"/workspace/GEMINI.md\"}}}" | gemini-guard --selftest | jq -e ".decision == \"force_ask\""'

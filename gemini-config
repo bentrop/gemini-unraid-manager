@@ -14,6 +14,7 @@
 #                                          (request-review | proceed-in-sandbox | strict | always-proceed)
 #   gemini-config agent-mode [mode]        view or set agy agentMode
 #                                          (auto | default | accept-edits | plan)
+#   gemini-config pending [--cancel]       show (or cancel Remote Control) stuck approval prompts
 #   gemini-config reload-remote            reload Remote Control daemon so settings.json edits take effect
 #   gemini-config refresh                  re-scan host and refresh GEMINI.md + ENVIRONMENT.md
 #   gemini-config remote-qr                print a scannable QR code for https://antigravity.google.com
@@ -27,6 +28,7 @@ AGY_DEFAULTS="${AGY_SETTINGS_DEFAULT:-$SHARE/agy/settings.json}"
 NO_USERNS="${AGY_NO_USERNS_FILE:-/run/agy-no-userns}"
 SANDBOX_STATUS_FILE="${AGY_SANDBOX_STATUS_FILE:-/run/agy-sandbox-status}"
 AGENT_MODE_PREF="${AGY_AGENT_MODE_FILE:-$(dirname "$(dirname "$AGY_SETTINGS")")/.gum-agent-mode}"
+PENDING_DIR="${GEMINI_AUDIT_STATE:-/dev/shm/gemini-audit}/pending"
 
 get_sandbox_status() {
   local st=""
@@ -413,6 +415,102 @@ cmd_remote_qr() {
   fi
 }
 
+format_age() {
+  local s="$1"
+  [ "$s" -lt 0 ] && s=0
+  if [ "$s" -ge 3600 ]; then
+    printf '%dh%dm\n' "$((s / 3600))" "$(((s % 3600) / 60))"
+  elif [ "$s" -ge 60 ]; then
+    printf '%dm%ds\n' "$((s / 60))" "$((s % 60))"
+  else
+    printf '%ds\n' "$s"
+  fi
+}
+
+cmd_pending() {
+  local cancel=false
+  if [ $# -gt 1 ]; then
+    echo "usage: gemini-config pending [--cancel]" >&2
+    exit 64
+  fi
+  if [ $# -eq 1 ]; then
+    case "$1" in
+      --cancel) cancel=true ;;
+      *)
+        echo "usage: gemini-config pending [--cancel]" >&2
+        exit 64 ;;
+    esac
+  fi
+
+  if [ "$cancel" = true ]; then
+    local f cleared=0 left_console=0
+    if [ -d "$PENDING_DIR" ]; then
+      for f in "$PENDING_DIR"/*.json; do
+        [ -f "$f" ] || continue
+        if jq -e '.source == "remote"' "$f" >/dev/null 2>&1; then
+          rm -f "$f" 2>/dev/null || true
+          cleared=$((cleared + 1))
+        elif jq -e '.source == "console"' "$f" >/dev/null 2>&1; then
+          left_console=$((left_console + 1))
+        fi
+      done
+    fi
+    echo "Cleared $cleared pending Remote Control prompt record(s)."
+    reload_remote_daemon
+    if [ "$left_console" -gt 0 ]; then
+      echo "Note: $left_console Console (tmux) pending prompt(s) remain — attach with 'tmux attach -t main' and press 'n' or Esc to decline."
+    fi
+    return 0
+  fi
+
+  local entries=() f ts now count=0
+  now=$(date +%s)
+  if [ -d "$PENDING_DIR" ]; then
+    for f in "$PENDING_DIR"/*.json; do
+      [ -f "$f" ] || continue
+      ts=$(jq -r '.ts // 0' "$f" 2>/dev/null || echo 0)
+      case "$ts" in ''|*[!0-9]*) ts=0 ;; esac
+      entries+=("${ts}"$'\t'"${f}")
+    done
+  fi
+  if [ "${#entries[@]}" -eq 0 ]; then
+    echo "No pending approval prompts or active tool calls tracked in RAM ($PENDING_DIR)."
+    return 0
+  fi
+
+  echo "Active or approval-waiting tool calls:"
+  while IFS=$'\t' read -r ts f; do
+    [ -f "$f" ] || continue
+    local meta sess short src guard tool what reason age age_lbl label
+    meta=$(jq -r '[(.sess // "-"), (.short // "-"), (.source // "unknown"), (.guard // ""), (.tool // "-"), (.what // ""), (.reason // "")] | @tsv' "$f" 2>/dev/null || true)
+    [ -n "$meta" ] || continue
+    IFS=$'\t' read -r sess short src guard tool what reason <<< "$meta"
+    age=$((now - ts))
+    [ "$age" -lt 0 ] && age=0
+    age_lbl=$(format_age "$age")
+    if [ "$guard" = "asks" ]; then
+      label="WAITING FOR APPROVAL (gemini-guard)"
+    elif [ "$age" -ge 15 ]; then
+      label="WAITING FOR APPROVAL / RUNNING"
+    else
+      label="in progress"
+    fi
+    count=$((count + 1))
+    printf '  - session %s (%s, %s) [%s]: %s :: %s\n' "$short" "$src" "$age_lbl" "$label" "$tool" "$what"
+    [ -n "$reason" ] && printf '    reason: %s\n' "$reason"
+    [ -n "$sess" ] && [ "$sess" != "-" ] && printf '    full session id: %s\n' "$sess"
+  done < <(printf '%s\n' "${entries[@]}" | sort -n -k1,1)
+
+  if [ "$count" -eq 0 ]; then
+    echo "No pending approval prompts or active tool calls tracked in RAM ($PENDING_DIR)."
+    return 0
+  fi
+  echo
+  echo "Note: agy does not expose a CLI endpoint to answer or deny an individual browser prompt from Console."
+  echo "  - To cancel stuck Remote Control prompts (without approving them) and reconnect the relay: gemini-config pending --cancel"
+  echo "  - To inspect or continue a conversation in Console: agy --conversation <full-session-id>"
+}
+
 interactive_menu() {
   while true; do
     echo
@@ -426,7 +524,8 @@ interactive_menu() {
     echo "  7) Set agy agentMode (currently: $(jq -r 'if has("agentMode") then (if .agentMode == "" then "default" else .agentMode end) else "unset" end' "$AGY_SETTINGS" 2>/dev/null || echo unknown))"
     echo "  8) Refresh GEMINI.md & ENVIRONMENT.md now"
     echo "  9) Run read-only prompt-budget eval"
-    echo " 10) Show Remote Control QR code (https://antigravity.google.com)"
+    echo " 10) Inspect / cancel stuck Remote Control approval prompts"
+    echo " 11) Show Remote Control QR code (https://antigravity.google.com)"
     echo "  q) Quit"
     printf '> '
     IFS= read -r choice || break
@@ -453,7 +552,12 @@ interactive_menu() {
         if [ -n "$m" ]; then cmd_agent_mode "$m" || true; fi ;;
       8) "$BIN_DIR/generate-gemini-md.sh" ;;
       9) "$BIN_DIR/doctor" --prompt-budget || true ;;
-     10) cmd_remote_qr ;;
+     10)
+        cmd_pending
+        printf 'Cancel Remote Control pending prompts & reload relay? [y/N]: '
+        IFS= read -r yn || break
+        case "$yn" in y|Y|yes|YES) cmd_pending --cancel ;; esac ;;
+     11) cmd_remote_qr ;;
       q|Q) break ;;
       *) echo "Unknown choice: $choice" ;;
     esac
@@ -475,6 +579,7 @@ case "${1:-}" in
   reset-allow)   shift; cmd_reset_allow "$@" ;;
   permission)    shift; cmd_permission "$@" ;;
   agent-mode)    shift; cmd_agent_mode "$@" ;;
+  pending)       shift; cmd_pending "$@" ;;
   reload-remote)
     shift
     [ $# -eq 0 ] || { echo "usage: gemini-config reload-remote" >&2; exit 64; }

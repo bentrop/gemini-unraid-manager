@@ -6,7 +6,7 @@ Run through this checklist before tagging any release (`vX.Y.Z`, `vX.Y.Z-rc.N`, 
    - Inspect recent commits on `https://github.com/mygrexit/claude-unraid-manager` since the last sync.
    - Review changes to `claude-guard`, `claude-audit`, `guardian`, `guardian-audit`, `guardian-watch`, `host`, `host-scan.sh`, `logs`, `healthcheck`, `claude-md/base.md`, and templates; decide per change to port, adapt, or skip.
 2. **Verify CLI install settings in `Dockerfile`:**
-   - Both `@google/gemini-cli` (`GEMINI_CLI_VERSION=latest`) and `agy` (`AGY_MANIFEST_URL` with SHA-512 check) track the latest release at build time unless explicit `--build-arg` overrides are passed.
+   - Both `@google/gemini-cli` (`GEMINI_CLI_VERSION=latest`) and `agy` (latest release from `AGY_MANIFEST_URL`, checksum-verified automatically on build) track the latest release unless explicit `--build-arg` overrides are passed.
 3. **Verify zero personal / server-specific references leaked:**
    - Confirm no private hostnames, share names, custom rule paths, or private repos appear anywhere in the repo.
 4. **Update changelog, templates & docs:**

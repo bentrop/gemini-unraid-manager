@@ -37,6 +37,11 @@ To also enable Antigravity's `Auto` mode in raw-socket setups (fewer routine pro
 **Disclaimer &amp; Credits**
 Unofficial community port of mygrexit/claude-unraid-manager (socket proxy idea and first version by drxen00). Needs a Google account (works with personal Google AI Pro/Ultra via `agy`), a Gemini API key, or Vertex AI credentials. Not affiliated with or endorsed by Google LLC or Lime Technology (Unraid). Uses custom community artwork. Provided under the MIT license; the author accepts no liability for data loss or misconfiguration.</Overview>
   <Changes>
+### 0.5.2
+- **Remote Control relay watchdog &amp; stuck-prompt recovery:** `agy-remote-daemon` now watches `agy` CLI logs for dead TURN relays (`turnc ... broken pipe`) and recycles `serve` cleanly without losing conversations; `doctor` warns on relay errors and long-waiting approvals; `gemini-config pending [--cancel]` inspects active/stuck prompts from Console and reconnects Remote Control without restarting the container.
+- **Quote-aware `gemini-guard` &amp; `sqlite3 -readonly`:** Respects shell quotes when scanning for redirects/pipes so quoted SQL comparisons (`&gt;=`, `&lt;=`, `&lt;&gt;`) no longer prompt while real redirects and nested `sh -c` writes stay caught; ships `command(host sqlite3 -readonly)` with Auto read-only bypass and guards `-cmd`/`.output`/`.shell`/`ATTACH`/`writefile`.
+- **`doctor --prompt-budget` &amp; cleanup:** Prints which `read_file` paths prompted directly in the `Totals` / `Comparison` summary, removes unused `AGY_SHA512` build-arg clutter from unpinned `agy` docs, and keeps all Community Applications docs targeting `v0.6.0` (support via GitHub Issues).
+
 ### 0.5.1
 - Fixed `gemini-config reset-allow` failing on Debian's `jq 1.6` (`$def` keyword renamed) and added `jq 1.6` smoke coverage in CI.
 - Improved `doctor --prompt-budget`: increased default timeout to 240 s, prints live per-task progress and exact error reasons on failures, added `command(host docker compose ps)`, and extended Auto read-only `BypassSandbox` optimization to `host smartctl` read flags and `host docker compose ps`.

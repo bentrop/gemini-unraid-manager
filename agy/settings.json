@@ -79,7 +79,8 @@
       "command(host ip addr)",
       "command(host ip -br addr)",
       "command(host ip route)",
-      "command(host ip -br link)"
+      "command(host ip -br link)",
+      "command(host sqlite3 -readonly)"
     ],
     "deny": [
       "command(rm -rf /)",

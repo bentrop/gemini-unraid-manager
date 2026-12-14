@@ -1,12 +1,12 @@
 # Release & Community Applications Kit (`v0.6.0` CA Target)
 
-`v0.5.0` is published on `:latest` (with `:beta` retired on templates and `compose.yaml`). Everything below prepares the **`v0.6.0`** milestone for Community Applications submission (**[https://ca.unraid.net](https://ca.unraid.net)**) once `v0.5.0` soak testing finishes. Support is handled via GitHub Issues (**[https://github.com/bentrop/gemini-unraid-manager/issues](https://github.com/bentrop/gemini-unraid-manager/issues)**).
+`v0.5.0` introduced `:latest` (with `:beta` retired on templates and `compose.yaml`), followed by `v0.5.x` maintenance releases. Everything below prepares the **`v0.6.0`** milestone for Community Applications submission (**[https://ca.unraid.net](https://ca.unraid.net)**) once `v0.5.x` soak testing finishes. Support is handled via GitHub Issues (**[https://github.com/bentrop/gemini-unraid-manager/issues](https://github.com/bentrop/gemini-unraid-manager/issues)**).
 
 ---
 
 ## 1. Exact Steps to Release `v0.6.0` for Community Applications
 
-After completing the soak items in [`docs/ca-readiness.md`](ca-readiness.md) on `v0.5.0`:
+After completing the soak items in [`docs/ca-readiness.md`](ca-readiness.md) on `v0.5.x`:
 
 1. **Confirm both templates in `templates/` (`v0.5.0` already switched them to `:latest`):**
    - `<Repository>` stays `ghcr.io/bentrop/gemini-unraid-manager:latest` (no `<Beta>` tag).
