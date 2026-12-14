@@ -2709,8 +2709,9 @@ set -e
 if [ "$prc" -eq 64 ]; then pass "gemini-config pending rejects invalid argument (exit 64)"; else fail "gemini-config pending bad arg rc=$prc"; fi
 
 echo "prompt-budget.sh: prints exact read_file target in Totals & Comparison summary"
-if [[ "$pb3_out" == *"Totals ("*"): "*"read_file prompts=3 [read_file(/host/boot/config/plugins/compose.manager.plg), read_file(/host/boot/config/ident.cfg)]"* ]]; then
-  pass "prompt-budget.sh prints exact read_file paths right in Totals summary"
+if [[ "$pb3_out" == *"Totals ("*"): "*"read_file prompts=2 [read_file(/host/boot/config/plugins/compose.manager.plg), read_file(/host/boot/config/ident.cfg)]"* ]] \
+   && [[ "$pb3_out" == *"command/other prompts=1 [run_command(smartctl -a /dev/sda)]"* ]]; then
+  pass "prompt-budget.sh prints exact command & read_file paths right in Totals summary"
 else
   fail "prompt-budget.sh Totals missing read_file details: $pb3_out"
 fi
