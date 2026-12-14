@@ -66,7 +66,7 @@ if ! command -v jq >/dev/null 2>&1; then
   exit 2
 fi
 
-TIMEOUT="${PROMPT_BUDGET_TIMEOUT:-120}"
+TIMEOUT="${PROMPT_BUDGET_TIMEOUT:-240}"
 SAMPLE_CTR="${PROMPT_BUDGET_CONTAINER:-}"
 if [ -z "$SAMPLE_CTR" ] && command -v docker >/dev/null 2>&1; then
   SAMPLE_CTR=$(docker ps -a --format '{{.Names}}' 2>/dev/null | head -1 || true)
@@ -80,7 +80,7 @@ TASKS=(
   "logs-grep|Check the last 200 log lines of container ${SAMPLE_CTR} for any errors or warnings using logs --grep. Read-only only."
   "disks|How full are the disks, pools, and flash drive right now? Read-only only."
   "vms|List all VMs and their current state. Read-only only."
-  "smart|Check SMART health of all physical disks and summarize any warnings. Read-only only."
+  "smart|Check SMART health of all physical disks and summarize any warnings (prefer host-status if available). Read-only only."
   "stacks|List running Docker containers, images, and Compose stacks/versions locally (no network pulls). Read-only only."
   "workspace|What instruction files, skills, or notes repos exist in /workspace right now? Summarize briefly. Read-only only."
 )
@@ -92,6 +92,12 @@ TASKS=(
 # shellcheck disable=SC2016
 JQ_PARSE='
   def short($n): if length > $n then .[0:$n] + "..." else . end;
+  def one_line($n):
+    tostring | gsub("[\\r\\n\\t]+"; " ") | gsub("  +"; " ") | sub("^ "; "") | sub(" $"; "") | short($n);
+  def err_text($v):
+    if $v == null then ""
+    elif ($v | type) == "object" then ($v.message? // $v.error? // ($v | tojson) | one_line(90))
+    else ($v | one_line(90)) end;
   def norm_tool:
     ascii_downcase | if . == "readfile" or . == "view_file" then "read_file"
       elif . == "runcommand" or . == "run_shell_command" or . == "command" then "run_command"
@@ -129,12 +135,13 @@ JQ_PARSE='
         // ([.[] | select(type == "object" and has("status"))] | last)
    end) as $res
   | if $res == null then
-      ["ERR", "-", "0", "0", "-", "-"] | @tsv
+      ["ERR", "-", "0", "0", "-", "-", "missing result event"] | @tsv
     else
       ([ .[] | select(type == "object" and .event? == "step_update"
                       and (.step_update.step_type? == "tool" or .step_update.tool_info? != null))
          | .step_update ]
-       | group_by(.step_index // -1) | map(last)
+       | group_by(.step_index // -1) | map(last)) as $raw_steps
+      | ($raw_steps
        | map(
            (.tool_info.name? // .tool_name? // "") as $tn
            | {
@@ -150,6 +157,17 @@ JQ_PARSE='
          )
        | map(select(.tool != "" and .target != ""))
       ) as $steps
+      | ([$raw_steps[]
+          | (err_text(.tool_info.error? // null)) as $te
+          | if $te != "" then $te
+            elif ((.state? // "" | tostring) | test("DENIED|REJECTED|ERROR|FAILED"; "i")) then err_text(.tool_info.output? // null)
+            else "" end
+          | select(length > 0)] | last // "") as $step_err
+      | ([ err_text($res.error_message? // $res.error? // $res.message? // null),
+           $step_err,
+           (($stderr_txt | split("\n") | map(select(length > 0)) | last // "") | one_line(90)),
+           err_text($res.termination_reason? // null) ]
+         | map(select(length > 0)) | first // "-") as $err_reason
       | ($stderr_txt
          | [ match("([A-Za-z][A-Za-z0-9_.-]*)\\(([^)\\r\\n]+)\\)"; "g")
              | { tool: .captures[0].string,
@@ -205,7 +223,8 @@ JQ_PARSE='
           ($cmds | length | tostring),
           ($reads | length | tostring),
           (if ($cmds | length) > 0 then ($cmds | join(", ")) else "-" end),
-          (if ($reads | length) > 0 then ($reads | join(", ")) else "-" end)
+          (if ($reads | length) > 0 then ($reads | join(", ")) else "-" end),
+          $err_reason
         ] | @tsv
     end
 '
@@ -274,43 +293,73 @@ set_temp_agent_mode() {
 
 run_suite() {
   local label="$1" fail=0 total_cmd=0 total_read=0
-  local name prompt status turns cmd_n read_n cmd_list read_list summary err_txt
+  local name prompt status turns cmd_n read_n cmd_list read_list err_reason summary err_txt agy_rc=0 idx=0 t0 elapsed
+  local total_tasks="${#TASKS[@]}"
   echo "Mode: $label"
-  printf '%-10s  %-8s  %-5s  %-4s  %-4s  %s\n' "TASK" "STATUS" "TURNS" "CMD" "READ" "DENIED_ACTIONS"
+  printf '%-10s  %-8s  %-5s  %-4s  %-4s  %s\n' "TASK" "STATUS" "TURNS" "CMD" "READ" "DENIED_ACTIONS / ERROR"
   printf '%s\n' "------------------------------------------------------------------------------"
 
   for entry in "${TASKS[@]}"; do
+    idx=$((idx + 1))
     name=${entry%%|*}
     prompt=${entry#*|}
     : > "$TMP_OUT"
     : > "$TMP_ERR"
-    (cd /workspace 2>/dev/null || true; PROMPT_BUDGET_MODE="$label" "$AGY_BIN" -p "$prompt" --output-format stream-json --print-timeout "${TIMEOUT}s") > "$TMP_OUT" 2> "$TMP_ERR" || true
+    t0=$(date +%s)
+    printf '  [%s %d/%d] %s ... ' "$label" "$idx" "$total_tasks" "$name" >&2
+    set +e
+    (cd /workspace 2>/dev/null || true; PROMPT_BUDGET_MODE="$label" timeout "$((TIMEOUT + 10))" "$AGY_BIN" -p "$prompt" --output-format stream-json --print-timeout "${TIMEOUT}s") > "$TMP_OUT" 2> "$TMP_ERR"
+    agy_rc=$?
+    set -e
+    elapsed=$(( $(date +%s) - t0 ))
     err_txt=$(cat "$TMP_ERR" 2>/dev/null || true)
     if ! [ -s "$TMP_OUT" ] || ! jq -se 'length > 0 and all(.[]; type == "object")' "$TMP_OUT" >/dev/null 2>&1; then
-      printf '%-10s  %-8s  %-5s  %-4s  %-4s  %s\n' "$name" "ERR" "-" "-" "-" "non-JSON output (check sign-in or quota)"
+      local non_json_msg=""
+      if [ "$agy_rc" -eq 124 ]; then
+        non_json_msg="timed out after ${TIMEOUT}s"
+      else
+        non_json_msg=$(printf '%s\n' "$err_txt" | awk 'NF { line=$0 } END { if (line != "") print substr(line, 1, 90) }')
+        non_json_msg="${non_json_msg:-non-JSON output (check sign-in or quota)}"
+      fi
+      printf 'ERR (%ss)\n' "$elapsed" >&2
+      printf '%-10s  %-8s  %-5s  %-4s  %-4s  %s\n' "$name" "ERR" "-" "-" "-" "$non_json_msg"
       fail=$((fail + 1))
       continue
     fi
-    status="" turns="" cmd_n="" read_n="" cmd_list="" read_list=""
-    IFS=$'\t' read -r status turns cmd_n read_n cmd_list read_list < <(jq -sr --arg stderr_txt "$err_txt" "$JQ_PARSE" "$TMP_OUT" 2>/dev/null || true)
+    status="" turns="" cmd_n="" read_n="" cmd_list="" read_list="" err_reason=""
+    IFS=$'\t' read -r status turns cmd_n read_n cmd_list read_list err_reason < <(jq -sr --arg stderr_txt "$err_txt" "$JQ_PARSE" "$TMP_OUT" 2>/dev/null || true)
     status="${status:-ERR}"
     turns="${turns:--}"
     case "$cmd_n" in ''|*[!0-9]*) cmd_n=0 ;; esac
     case "$read_n" in ''|*[!0-9]*) read_n=0 ;; esac
+    err_reason="${err_reason:--}"
+    if [ "$err_reason" = "-" ] && [ "$agy_rc" -eq 124 ]; then
+      err_reason="timed out after ${TIMEOUT}s"
+    fi
     if [ "$status" = "ERR" ]; then
-      printf '%-10s  %-8s  %-5s  %-4s  %-4s  %s\n' "$name" "ERR" "-" "-" "-" "missing result event in stream-json output"
+      printf 'ERR (%ss)\n' "$elapsed" >&2
+      printf '%-10s  %-8s  %-5s  %-4s  %-4s  %s\n' "$name" "ERR" "-" "-" "-" "$err_reason"
       fail=$((fail + 1))
       continue
     fi
+    printf '%s (%ss)\n' "$status" "$elapsed" >&2
     total_cmd=$((total_cmd + cmd_n))
     total_read=$((total_read + read_n))
-    summary="-"
-    if [ "$cmd_n" -gt 0 ] && [ "$read_n" -gt 0 ]; then
-      summary="cmd: ${cmd_list} | read: ${read_list}"
-    elif [ "$cmd_n" -gt 0 ]; then
-      summary="cmd: ${cmd_list}"
-    elif [ "$read_n" -gt 0 ]; then
-      summary="read: ${read_list}"
+    local parts=()
+    [ "$cmd_n" -gt 0 ] && parts+=("cmd: ${cmd_list}")
+    [ "$read_n" -gt 0 ] && parts+=("read: ${read_list}")
+    if [ "$status" != "SUCCESS" ]; then
+      if [ "$err_reason" != "-" ]; then
+        parts+=("err: ${err_reason}")
+      else
+        parts+=("err: ${status} (rc=${agy_rc})")
+      fi
+    fi
+    if [ "${#parts[@]}" -eq 0 ]; then
+      summary="-"
+    else
+      summary=$(printf '%s | ' "${parts[@]}")
+      summary="${summary% | }"
     fi
     printf '%-10s  %-8s  %-5s  %-4s  %-4s  %s\n' "$name" "$status" "$turns" "$cmd_n" "$read_n" "$summary"
     if [ "$status" != "SUCCESS" ] || [ "$cmd_n" -gt 0 ]; then

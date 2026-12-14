@@ -9,9 +9,9 @@ FROM ghcr.io/wollomatic/socket-proxy:1.14.0@sha256:b9e5b7e320287ea329229c9cbe9c2
 # Node.js is included for @google/gemini-cli and also enables `npx`-based MCP servers.
 FROM node:22-bookworm-slim
 
-# CLI versions default to latest at image build time (verified via SHA-512
-# manifest for agy); override with --build-arg GEMINI_CLI_VERSION=... or
-# AGY_URL=... / AGY_SHA512=... if a build ever needs a specific version.
+# CLIs are intentionally unpinned and always install the latest release on each build
+# (`agy` download integrity is checked against Google's official manifest checksum;
+# override with --build-arg GEMINI_CLI_VERSION=... or AGY_URL=... only if needed).
 ARG GEMINI_CLI_VERSION=latest
 ARG AGY_MANIFEST_URL=https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json
 ARG AGY_URL=""
@@ -34,10 +34,10 @@ RUN npm install -g --no-audit --no-fund "@google/gemini-cli@${GEMINI_CLI_VERSION
     && rm -rf /root/.npm /tmp/* \
     && gemini --version
 
-# Install SHA-512-verified Antigravity CLI (agy) into /opt/agy-install
+# Install Antigravity CLI (agy, latest manifest release) into /opt/agy-install
 # (outside /root, which Unraid bind-mounts at runtime) and link /usr/local/bin/agy.
-# Reads the official linux_amd64 manifest by default so each image build gets
-# the latest release with cryptographic checksum verification.
+# Verifies tarball integrity via manifest checksum; while running, agy may still
+# self-update in container RAM and resets on container recreate.
 RUN mkdir -p /opt/agy-install/.local/bin \
     && url="$AGY_URL" \
     && sha="$AGY_SHA512" \

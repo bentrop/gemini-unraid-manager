@@ -26,6 +26,9 @@ Install it before gemini-unraid-manager, enable Autostart, and keep it above gem
 **Disclaimer &amp; Credits**
 Unofficial community port of mygrexit/claude-unraid-manager (socket proxy idea and first version by drxen00). Not affiliated with or endorsed by Google LLC or Lime Technology (Unraid).</Overview>
   <Changes>
+### 0.5.1
+- Maintenance &amp; image sync with `gemini-unraid-manager` `v0.5.1` (update together; Community Applications target remains `v0.6.0`).
+
 ### 0.5.0
 - **First stable `:latest` release** (update together with `gemini-unraid-manager`; Community Applications submission targeted for `0.6.0`).
 - **Watcher polish:** `guardian-watch` handles combined `etc/ld.so.cache` and in-memory `/opt/agy-install/` self-update diffs calmly with one `noted` audit line while still flagging real script/hook changes immediately.

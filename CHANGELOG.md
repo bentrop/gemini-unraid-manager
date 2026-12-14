@@ -2,6 +2,17 @@
 
 All notable changes to `gemini-unraid-manager` are documented here.
 
+## 0.5.1 (2026-12-14)
+
+Bug-fix release following live verification of `v0.5.0` (Community Applications target remains `v0.6.0`).
+
+- **`gemini-config reset-allow` fixed for `jq 1.6`:** Renamed the `$def` jq variable (`def` is a reserved keyword in Debian Bookworm's `jq 1.6`) to `$shipped`, and added CI smoke checks running every `gemini-config` subcommand and `tests/prompt-budget.sh` inside the built image.
+- **`tests/prompt-budget.sh` & read-only Auto bypass:**
+  - Raised the default per-task timeout from `120` s to `240` s to accommodate Auto reviewer latency and multi-disk SMART checks, and nudged the `smart` task to prefer `host-status`.
+  - Printed live per-task progress on `stderr` and surfaced exact failure reasons (`err: ...`, timeout, last failed step error, or `stderr`) in the `DENIED_ACTIONS / ERROR` column.
+  - Added `command(host docker compose ps)` to `agy/settings.json` and extended `gemini-guard`'s Auto read-only `BypassSandbox` optimization to `host smartctl -a/-H/-i/-x/--all/--health/--info/--xall` (including `-n standby`) and `host docker compose ps`.
+- **`doctor`:** Lists missing shipped read-only allow rule name(s) inline instead of showing only a count.
+
 ## 0.5.0 (2026-12-14)
 
 First stable `:latest` release (supersedes `v0.5.0-rc.1`–`rc.4`; Unraid Community Applications submission targeted for `v0.6.0`). Project support is handled via [GitHub Issues](https://github.com/bentrop/gemini-unraid-manager/issues).

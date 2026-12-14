@@ -37,6 +37,11 @@ To also enable Antigravity's `Auto` mode in raw-socket setups (fewer routine pro
 **Disclaimer &amp; Credits**
 Unofficial community port of mygrexit/claude-unraid-manager (socket proxy idea and first version by drxen00). Needs a Google account (works with personal Google AI Pro/Ultra via `agy`), a Gemini API key, or Vertex AI credentials. Not affiliated with or endorsed by Google LLC or Lime Technology (Unraid). Uses custom community artwork. Provided under the MIT license; the author accepts no liability for data loss or misconfiguration.</Overview>
   <Changes>
+### 0.5.1
+- Fixed `gemini-config reset-allow` failing on Debian's `jq 1.6` (`$def` keyword renamed) and added `jq 1.6` smoke coverage in CI.
+- Improved `doctor --prompt-budget`: increased default timeout to 240 s, prints live per-task progress and exact error reasons on failures, added `command(host docker compose ps)`, and extended Auto read-only `BypassSandbox` optimization to `host smartctl` read flags and `host docker compose ps`.
+- `doctor`: now names which shipped read-only allow rule(s) are not yet enabled.
+
 ### 0.5.0
 - **First stable `:latest` release** (supersedes all `0.5.0-rc.*` builds; Community Applications submission targeted for `0.6.0` after soaking `0.5.0`).
 - **Auto mode, sandbox probe &amp; safety parity:** Probes Linux user namespaces and sandbox `/proc` mounting at startup; keeps Guardian installs safely on `default` + `request-review` while enabling `Auto` mode when the sandbox passes (plus durable `/root/.gemini/.gum-agent-mode` persistence and fast read-only bypass for allowlisted external commands). Includes full `gemini-guard` hardening (redirects, credentials, `git config`, archives, `.bashrc` deny, `docker compose down`, recursive `rm -r`/`chmod -R`/`chown -R` outside `/tmp/` incl. `--reference`, destructive `git`, bulk container stop, `xargs` write verbs), `0600`/`0700` file permissions, tamper-evident Unraid syslog auditing, `doctor` (`9/9` guard self-tests, `--prompt-budget --compare-auto`), `gemini-config`, and latest verified CLI builds.

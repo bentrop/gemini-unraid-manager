@@ -2227,7 +2227,7 @@ if printf '%s' "$out" | jq -e '.decision == "allow" and .overwrite.BypassSandbox
 else
   fail "sandbox no-procfs failed: $out"
 fi
-for ro_cmd in "docker ps" "host df -h" "host docker compose ls" "logs plex --tail 20" "host-status" "git -C /workspace/notes pull"; do
+for ro_cmd in "docker ps" "host df -h" "host docker compose ls" "host docker compose ps" "host smartctl -a /dev/sda" "host smartctl --all /dev/sda" "host smartctl -n standby -a /dev/sda" "logs plex --tail 20" "host-status" "git -C /workspace/notes pull"; do
   out=$(jq -cn --arg c "$ro_cmd" '{hookEventName:"PreToolUse",toolCall:{id:"sb2",name:"run_command",args:{CommandLine:$c}}}' | AGY_SANDBOX_STATUS_FILE="$SB_OK" AGY_NO_USERNS_FILE="$SB_NONE" bash "$ROOT/gemini-guard" 2>/dev/null)
   if printf '%s' "$out" | jq -e '.decision == "allow" and .overwrite.BypassSandbox == true' >/dev/null; then
     pass "Auto smart bypass sets BypassSandbox=true on read-only: $ro_cmd"
@@ -2386,6 +2386,43 @@ if PROMPT_BUDGET_AGY_BIN="$PB4/fake-agy" AGY_SETTINGS_FILE="$PB4/settings.json" 
   fail "prompt-budget.sh --mode auto should fail when sandbox is no-procfs"
 else
   pass "prompt-budget.sh --mode auto fails cleanly when sandbox != ok"
+fi
+jq '.permissions.allow |= map(select(. != "command(host docker compose ps)"))' "$ROOT/agy/settings.json" > "$TMP/miss-allow.json"
+chmod 600 "$TMP/miss-allow.json"
+doc_miss=$(PATH="$TMP/bin:$PATH" AGENT_CLI=agy GEMINI_MD_SHARE="$ROOT" \
+  DOCTOR_HOME_DIR="$EP/explicit-def" GEMINI_MD_DEST="$QDIR/GEMINI.md" ENVIRONMENT_MD_DEST="$TMP/ENVIRONMENT.md" \
+  AGY_GLOBAL_GEMINI_MD="$QDIR/global/GEMINI.md" AGY_SETTINGS_FILE="$TMP/miss-allow.json" \
+  AGY_SETTINGS_DEFAULT="$ROOT/agy/settings.json" AGY_HOOKS_FILE="$DDIR/hooks.json" AGY_SKILLS_DIR="$DDIR/config/skills" \
+  AGY_SANDBOX_STATUS_FILE="$SB_OK" AGY_NO_USERNS_FILE="$SB_NONE" DOCKER_SOCK="$TMP/no-sock" MOUNTINFO="$TMP/mountinfo" \
+  bash "$ROOT/doctor" --ci --plain 2>&1 || true)
+if [[ "$doc_miss" == *"not enabled: command(host docker compose ps)"* ]]; then
+  pass "doctor lists the exact missing shipped allow rule name"
+else
+  fail "doctor did not name missing allow rule: $doc_miss"
+fi
+cat > "$PB4/fake-agy-err" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$*" == *"brief health overview"* ]]; then
+  printf '%s\n' '{"event":"result","result":{"status":"ERROR","num_turns":1,"denied_actions":[],"error":"model quota exceeded"}}'
+elif [[ "$*" == *"SMART health"* ]]; then
+  printf '%s\n' '{"event":"step_update","step_update":{"step_index":0,"step_type":"tool","state":"ERROR","tool_info":{"name":"run_command","parameters":{"CommandLine":"host smartctl -a /dev/sde"},"error":"host helper timed out"}}}'
+  printf '%s\n' '{"event":"result","result":{"status":"ERROR","num_turns":2,"denied_actions":[]}}'
+else
+  printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","num_turns":1,"denied_actions":[]}}'
+fi
+EOF
+chmod +x "$PB4/fake-agy-err"
+set +e
+pb4_err=$(PROMPT_BUDGET_AGY_BIN="$PB4/fake-agy-err" bash "$ROOT/tests/prompt-budget.sh" 2>&1)
+pb4_err_rc=$?
+set -e
+if [ "$pb4_err_rc" -ne 0 ] \
+   && [[ "$pb4_err" == *"[current 1/9] health ..."* ]] \
+   && [[ "$pb4_err" == *"err: model quota exceeded"* ]] \
+   && [[ "$pb4_err" == *"err: host helper timed out"* ]]; then
+  pass "prompt-budget.sh prints live progress and surfaces exact error causes on failed tasks"
+else
+  fail "prompt-budget.sh error/progress reporting failed (rc=$pb4_err_rc): $pb4_err"
 fi
 
 echo "guardian-watch: opt/agy-install-only and combined benign diffs stay calm noted lines"

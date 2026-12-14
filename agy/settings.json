@@ -28,6 +28,7 @@
       "command(docker compose ls)",
       "command(host docker compose ls)",
       "command(docker compose ps)",
+      "command(host docker compose ps)",
       "command(boot-mode)",
       "command(docker-mode)",
       "command(doctor)",

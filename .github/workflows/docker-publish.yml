@@ -162,6 +162,25 @@ jobs:
           docker run --rm gemini-unraid-manager:smoke bash -c 'test -x /usr/local/share/gemini-unraid-manager/tests/prompt-budget.sh && bash /usr/local/share/gemini-unraid-manager/tests/prompt-budget.sh --help | grep -q -- "--strict"'
           docker run --rm gemini-unraid-manager:smoke bash -c 'command -v qrencode >/dev/null && qrencode -t UTF8 -m 1 "https://antigravity.google.com" >/dev/null'
           docker run --rm gemini-unraid-manager:smoke bash -c 'gemini-config --help | grep -q "eval"'
+          # Exercise every gemini-config subcommand and prompt-budget against the image jq (1.6).
+          docker run --rm gemini-unraid-manager:smoke bash -c '
+            set -e
+            mkdir -p /root/.gemini/antigravity-cli /run
+            cp /usr/local/share/gemini-unraid-manager/agy/settings.json /root/.gemini/antigravity-cli/settings.json
+            chmod 600 /root/.gemini/antigravity-cli/settings.json
+            printf "ok\n" > /run/agy-sandbox-status
+            GEMINI_CONFIG_NO_RELOAD=1 gemini-config allow-list >/dev/null
+            GEMINI_CONFIG_NO_RELOAD=1 gemini-config add-allow "command(uptime)" >/dev/null
+            GEMINI_CONFIG_NO_RELOAD=1 gemini-config remove-allow "command(uptime)" >/dev/null
+            GEMINI_CONFIG_NO_RELOAD=1 gemini-config reset-allow >/dev/null
+            GEMINI_CONFIG_NO_RELOAD=1 gemini-config add-allow >/dev/null
+            GEMINI_CONFIG_NO_RELOAD=1 gemini-config permission request-review >/dev/null
+            GEMINI_CONFIG_NO_RELOAD=1 gemini-config agent-mode default >/dev/null
+            GEMINI_CONFIG_NO_RELOAD=1 gemini-config agent-mode auto >/dev/null
+            printf "#!/bin/bash\nprintf '\''%s\\n'\'' '\''{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"num_turns\":1,\"denied_actions\":[]}}'\''\n" > /tmp/fake-agy
+            chmod +x /tmp/fake-agy
+            PROMPT_BUDGET_AGY_BIN=/tmp/fake-agy bash /usr/local/share/gemini-unraid-manager/tests/prompt-budget.sh --compare-auto >/dev/null
+          '
           docker run --rm gemini-unraid-manager:smoke bash -c 'tmux -f /usr/local/share/gemini-unraid-manager/tmux.conf new-session -d -s cfgtest -c /workspace && tmux kill-server'
           docker run --rm gemini-unraid-manager:smoke bash -c 'echo "{\"toolCall\":{\"name\":\"write_file\",\"args\":{\"Unknown\":\"/host/boot/x\"}}}" | gemini-guard --selftest | jq -e ".decision == \"force_ask\""'
           docker run --rm gemini-unraid-manager:smoke bash -c 'echo "{\"toolCall\":{\"name\":\"edit_file\",\"args\":{\"Path\":\"/workspace/GEMINI.md\"}}}" | gemini-guard --selftest | jq -e ".decision == \"force_ask\""'

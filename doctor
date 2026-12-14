@@ -382,9 +382,12 @@ if [ -f "$AGY_SETTINGS" ]; then
     fi
 
     if [ -f "$AGY_DEFAULTS" ] && [ -x "$BIN_DIR/gemini-settings-merge" ]; then
-      miss=$("$BIN_DIR/gemini-settings-merge" --agy-missing-allow "$AGY_DEFAULTS" "$AGY_SETTINGS" 2>/dev/null | wc -l | tr -d ' ')
+      mapfile -t miss_rules < <("$BIN_DIR/gemini-settings-merge" --agy-missing-allow "$AGY_DEFAULTS" "$AGY_SETTINGS" 2>/dev/null || true)
+      miss="${#miss_rules[@]}"
       if [ "$miss" -gt 0 ]; then
-        info "agy permissions.allow: $miss shipped read-only rule(s) not enabled (optional: run 'gemini-config add-allow')"
+        miss_list=$(printf '%s\n' "${miss_rules[@]}" | head -5 | paste -sd ',' - | sed 's/,/, /g')
+        [ "$miss" -gt 5 ] && miss_list="${miss_list}, ..."
+        info "agy permissions.allow: $miss shipped read-only rule(s) not enabled: $miss_list (optional: run 'gemini-config add-allow')"
       else
         ok "agy permissions.allow: includes all shipped read-only rules"
       fi
