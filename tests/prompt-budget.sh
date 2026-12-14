@@ -8,9 +8,12 @@
 # /workspace, such as /host/boot, are reported separately unless --strict).
 #
 # Usage:
-#   bash tests/prompt-budget.sh [--strict] [--mode <default|auto>] [--compare-auto] [--help]
-#   doctor --prompt-budget [--strict] [--mode <default|auto>] [--compare-auto]
-#   gemini-config eval [--strict] [--mode <default|auto>] [--compare-auto]
+#   bash tests/prompt-budget.sh [--smoke] [--strict] [--mode <default|auto>] [--compare-auto] [--help]
+#   doctor --prompt-budget [--smoke] [--strict] [--mode <default|auto>] [--compare-auto]
+#   gemini-config eval [--smoke] [--strict] [--mode <default|auto>] [--compare-auto]
+#
+# Options:
+#   --smoke   Run 3 representative tasks (health, logs, disks) instead of all 9 (~3x fewer tokens)
 #
 # Environment overrides:
 #   PROMPT_BUDGET_CONTAINER=<name>   container to inspect in log tasks
@@ -20,11 +23,13 @@ set -uo pipefail
 umask 077
 
 STRICT=false
+SMOKE=false
 MODE="current"
 COMPARE_AUTO=false
 while [ $# -gt 0 ]; do
   case "$1" in
     --strict)       STRICT=true ;;
+    --smoke)        SMOKE=true ;;
     --compare-auto) COMPARE_AUTO=true ;;
     --mode)
       if [ $# -lt 2 ] || [ -z "$2" ]; then
@@ -39,7 +44,7 @@ while [ $# -gt 0 ]; do
       awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
       exit 0 ;;
     *)
-      echo "usage: prompt-budget.sh [--strict] [--mode <default|auto>] [--compare-auto] [--help]" >&2
+      echo "usage: prompt-budget.sh [--smoke] [--strict] [--mode <default|auto>] [--compare-auto] [--help]" >&2
       exit 64 ;;
   esac
   shift
@@ -84,6 +89,16 @@ TASKS=(
   "stacks|List running Docker containers, images, and Compose stacks/versions locally (no network pulls). Read-only only."
   "workspace|What instruction files, skills, or notes repos exist in /workspace right now? Summarize briefly. Read-only only."
 )
+ALL_TASKS_COUNT="${#TASKS[@]}"
+if [ "$SMOKE" = true ]; then
+  SMOKE_TASKS=()
+  for entry in "${TASKS[@]}"; do
+    case "${entry%%|*}" in
+      health|logs|disks) SMOKE_TASKS+=("$entry") ;;
+    esac
+  done
+  TASKS=("${SMOKE_TASKS[@]}")
+fi
 
 # Parse stream-json (NDJSON) or a single JSON result object. Real agy 1.5.x
 # result.denied_actions objects only carry {"tool":"read_file","display_name":"ReadFile"},
@@ -299,7 +314,11 @@ run_suite() {
   local total_tasks="${#TASKS[@]}"
   local -A seen_cmds=() seen_reads=()
   local cmd_items=() read_items=() item cmd_summary="" read_summary=""
-  echo "Mode: $label"
+  if [ "$SMOKE" = true ]; then
+    echo "Mode: $label (smoke: ${total_tasks}/${ALL_TASKS_COUNT} tasks)"
+  else
+    echo "Mode: $label"
+  fi
   printf '%-10s  %-8s  %-5s  %-4s  %-4s  %s\n' "TASK" "STATUS" "TURNS" "CMD" "READ" "DENIED_ACTIONS / ERROR"
   printf '%s\n' "------------------------------------------------------------------------------"
 

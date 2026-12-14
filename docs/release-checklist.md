@@ -23,7 +23,7 @@ Run through this checklist before tagging any release (`vX.Y.Z`, `vX.Y.Z-rc.N`, 
    - Verify CI publishes GHCR tags (`:X.Y.Z...`, `:beta` for `-beta`/`-rc`, `:latest` for stable) and creates the GitHub Release.
 7. **Live verification on Unraid:**
    - Pull & recreate container(s), then run `docker exec gemini-unraid-manager doctor`.
-   - Run `docker exec gemini-unraid-manager doctor --prompt-budget` to verify read-only tasks hit 0 unexpected command prompts.
+   - Run `docker exec gemini-unraid-manager doctor --prompt-budget --smoke` on routine patches (reserve full `--prompt-budget --compare-auto` for changes to allowlists, `base.md`, or Auto-mode routing).
 8. **Final step when submitting a stable `:latest` release (`v0.6.0` CA target):**
    - Confirm `<Support>` in both XML templates and `ca_profile.xml` point to `https://github.com/bentrop/gemini-unraid-manager/issues`, `<Repository>` uses `:latest`, and `<Beta>` is removed.
    - Publish stable tag (e.g. `v0.6.0`) and submit at `https://ca.unraid.net`.

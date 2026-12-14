@@ -3,7 +3,7 @@
 #
 #   gemini-config                          interactive menu (TTY) or usage
 #   gemini-config doctor                   run the full doctor self-check
-#   gemini-config eval [--strict] [--mode <default|auto>] [--compare-auto]
+#   gemini-config eval [--smoke] [--strict] [--mode <default|auto>] [--compare-auto]
 #                                          run the read-only prompt-budget eval
 #   gemini-config allow-list               list agy permissions.allow rules (flags risky ones)
 #   gemini-config add-allow [rule]         add missing shipped read-only allow rules, or add one
@@ -551,7 +551,13 @@ interactive_menu() {
         IFS= read -r m || break
         if [ -n "$m" ]; then cmd_agent_mode "$m" || true; fi ;;
       8) "$BIN_DIR/generate-gemini-md.sh" ;;
-      9) "$BIN_DIR/doctor" --prompt-budget || true ;;
+      9)
+        printf 'Fast smoke (3 tasks) or full (9 tasks)? [S/f]: '
+        IFS= read -r m || break
+        case "$m" in
+          f|F|full|FULL) "$BIN_DIR/doctor" --prompt-budget || true ;;
+          *) "$BIN_DIR/doctor" --prompt-budget --smoke || true ;;
+        esac ;;
      10)
         cmd_pending
         printf 'Cancel Remote Control pending prompts & reload relay? [y/N]: '

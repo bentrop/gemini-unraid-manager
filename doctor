@@ -5,7 +5,7 @@
 #                             boot, disk space, GEMINI.md size, agy settings &
 #                             broad-rule scan, hooks & audit log, gemini-guard
 #                             dry-run self-test, healthcheck)
-#   doctor --prompt-budget [--strict] [--mode <default|auto>] [--compare-auto]
+#   doctor --prompt-budget [--smoke] [--strict] [--mode <default|auto>] [--compare-auto]
 #                             run the headless read-only prompt-budget eval
 #   doctor --ci               offline image check (skips live auth/daemon/tmux)
 #   doctor --plain            disable ANSI colors
@@ -21,6 +21,7 @@ while [ $# -gt 0 ]; do
     --ci)            CI_MODE=true ;;
     --plain)         PLAIN=true ;;
     --prompt-budget) RUN_EVAL=true ;;
+    --smoke)         EVAL_ARGS+=(--smoke) ;;
     --strict)        EVAL_ARGS+=(--strict) ;;
     --compare-auto)  EVAL_ARGS+=(--compare-auto) ;;
     --mode)
@@ -36,7 +37,7 @@ while [ $# -gt 0 ]; do
       awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
       exit 0 ;;
     *)
-      echo "usage: doctor [--ci] [--plain] [--prompt-budget [--strict] [--mode <default|auto>] [--compare-auto]]" >&2
+      echo "usage: doctor [--ci] [--plain] [--prompt-budget [--smoke] [--strict] [--mode <default|auto>] [--compare-auto]]" >&2
       exit 64 ;;
   esac
   shift
@@ -44,7 +45,7 @@ done
 
 if [ "${#EVAL_ARGS[@]}" -gt 0 ] && [ "$RUN_EVAL" = false ]; then
   echo "doctor: ${EVAL_ARGS[*]} can only be used with --prompt-budget" >&2
-  echo "usage: doctor [--ci] [--plain] [--prompt-budget [--strict] [--mode <default|auto>] [--compare-auto]]" >&2
+  echo "usage: doctor [--ci] [--plain] [--prompt-budget [--smoke] [--strict] [--mode <default|auto>] [--compare-auto]]" >&2
   exit 64
 fi
 

@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: shellcheck
-        run: shellcheck -x -s bash entrypoint.sh generate-gemini-md.sh host boot-mode docker-mode logs gemini-guard gemini-audit gemini-session gemini-settings-merge gemini-login gemini-config doctor xdg-open agy-remote-daemon host-status guardian guardian-scan guardian-audit guardian-watch healthcheck docker-env docker-wrapper bashrc host-scan.sh tests/run.sh tests/proxy-acceptance.sh tests/prompt-budget.sh
+        run: shellcheck -x -s bash entrypoint.sh generate-gemini-md.sh host boot-mode docker-mode logs gemini-guard gemini-audit gemini-session gemini-settings-merge gemini-login gemini-config doctor xdg-open agy-remote-daemon host-status guardian guardian-scan guardian-audit guardian-watch healthcheck docker-env docker-wrapper bashrc host-scan.sh tests/run.sh tests/suites/*.sh tests/proxy-acceptance.sh tests/prompt-budget.sh
 
       - name: Validate CA profile, Unraid XML templates, agy settings, and skills
         run: |
@@ -157,7 +157,7 @@ jobs:
           docker run --rm gemini-unraid-manager:smoke bash -c 'agy remote-control --help 2>&1; agy remote-control start --help 2>&1 | grep -q -- "--name"'
           docker run --rm gemini-unraid-manager:smoke bash -n /usr/local/bin/agy-remote-daemon
           docker run --rm gemini-unraid-manager:smoke bash -c '/usr/local/bin/generate-gemini-md.sh --quick && test -L /root/.gemini/config/GEMINI.md && test -s /workspace/GEMINI.md'
-          docker run --rm gemini-unraid-manager:smoke bash -c '/usr/local/bin/generate-gemini-md.sh && test -L /root/.gemini/config/GEMINI.md && test "$(readlink /root/.gemini/config/GEMINI.md)" = "/workspace/GEMINI.md" && test -s /workspace/ENVIRONMENT.md && test "$(wc -c < /workspace/GEMINI.md)" -lt 16000'
+          docker run --rm gemini-unraid-manager:smoke bash -c '/usr/local/bin/generate-gemini-md.sh && test -L /root/.gemini/config/GEMINI.md && test "$(readlink /root/.gemini/config/GEMINI.md)" = "/workspace/GEMINI.md" && test -s /workspace/ENVIRONMENT.md && test "$(wc -c < /workspace/GEMINI.md)" -lt 10000'
           docker run --rm gemini-unraid-manager:smoke bash -c 'doctor --ci --plain'
           docker run --rm gemini-unraid-manager:smoke bash -c 'test -x /usr/local/share/gemini-unraid-manager/tests/prompt-budget.sh && bash /usr/local/share/gemini-unraid-manager/tests/prompt-budget.sh --help | grep -q -- "--strict"'
           docker run --rm gemini-unraid-manager:smoke bash -c 'command -v qrencode >/dev/null && qrencode -t UTF8 -m 1 "https://antigravity.google.com" >/dev/null'
@@ -180,8 +180,12 @@ jobs:
             GEMINI_CONFIG_NO_RELOAD=1 gemini-config pending >/dev/null
             printf '%s\n' '#!/bin/bash' 'echo '\''{"event":"result","result":{"status":"SUCCESS","num_turns":1,"denied_actions":[]}}'\''' > /tmp/fake-agy
             chmod +x /tmp/fake-agy
+            PROMPT_BUDGET_AGY_BIN=/tmp/fake-agy bash /usr/local/share/gemini-unraid-manager/tests/prompt-budget.sh --smoke >/dev/null
             PROMPT_BUDGET_AGY_BIN=/tmp/fake-agy bash /usr/local/share/gemini-unraid-manager/tests/prompt-budget.sh --compare-auto
           EOF
+          docker run --rm gemini-unraid-manager:smoke bash -c 'printf "ok\n" > /run/agy-sandbox-status && echo "{\"toolCall\":{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"host virsh list --all\"}}}" | gemini-guard --selftest | jq -e ".decision == \"allow\" and .overwrite.BypassSandbox == true"'
+          docker run --rm gemini-unraid-manager:smoke bash -c 'printf "ok\n" > /run/agy-sandbox-status && echo "{\"toolCall\":{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"host ip -br addr\"}}}" | gemini-guard --selftest | jq -e ".decision == \"allow\" and .overwrite.BypassSandbox == true"'
+          docker run --rm gemini-unraid-manager:smoke bash -c 'printf "ok\n" > /run/agy-sandbox-status && echo "{\"toolCall\":{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"host dmesg -c\"}}}" | gemini-guard --selftest | jq -e ".decision == \"allow\" and (has(\"overwrite\") | not)"'
           docker run --rm gemini-unraid-manager:smoke bash -c 'printf "ok\n" > /run/agy-sandbox-status && echo "{\"toolCall\":{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"host sqlite3 -readonly /mnt/user/appdata/app/app.db \\\"SELECT 1 WHERE 2 >= 1;\\\"\"}}}" | gemini-guard --selftest | jq -e ".decision == \"allow\" and .overwrite.BypassSandbox == true"'
           docker run --rm gemini-unraid-manager:smoke bash -c 'echo "{\"toolCall\":{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"docker ps \\\">\\\" > /workspace/out\"}}}" | gemini-guard --selftest | jq -e ".decision == \"force_ask\""'
           docker run --rm gemini-unraid-manager:smoke bash -c 'echo "{\"toolCall\":{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"host sqlite3 -readonly /tmp/a.db \\\".shell id\\\"\"}}}" | gemini-guard --selftest | jq -e ".decision == \"force_ask\""'

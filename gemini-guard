@@ -843,14 +843,20 @@ is_ro_external_cmd() {
       return 1 ;;
   esac
   case "$c" in
-    *"--upload-pack"*)
+    *"--upload-pack"*|*" -c "*|*" -c="*|*"--config-env"*|*"--exec="*)
       return 1 ;;
   esac
+  if printf '%s\n' "$c" | grep -Eqi '^host[[:space:]]+ip[[:space:]].*[[:space:]](add|del|delete|set|change|replace|flush|append|prepend|save|restore)([[:space:]]|$)'; then
+    return 1
+  fi
+  if printf '%s\n' "$c" | grep -Eq '^host[[:space:]]+dmesg[[:space:]].*([[:space:]]-[[:alpha:]]*[cC]|--clear|--read-clear|--console-)'; then
+    return 1
+  fi
   case "$c" in
-    "docker ps"|"docker ps "*|"docker stats"|"docker stats "*|"docker logs"|"docker logs "*|"docker inspect"|"docker inspect "*|"docker events"|"docker events "*|"docker top"|"docker top "*|"docker version"|"docker version "*|"docker info"|"docker info "*|"docker network ls"|"docker network ls "*|"docker network inspect"|"docker network inspect "*|"docker volume ls"|"docker volume ls "*|"docker volume inspect"|"docker volume inspect "*|"docker system df"|"docker system df "*|"docker port"|"docker port "*|"docker compose ls"|"docker compose ls "*|"docker compose ps"|"docker compose ps "*|"logs"|"logs "*|"host-status"|"host-status "*|"boot-mode"|"docker-mode"|"doctor"|"gemini-login --status"|"git pull"|"git pull "*|"git fetch"|"git fetch "*)
+    "docker ps"|"docker ps "*|"docker images"|"docker images "*|"docker image inspect"|"docker image inspect "*|"docker stats"|"docker stats "*|"docker logs"|"docker logs "*|"docker inspect"|"docker inspect "*|"docker events"|"docker events "*|"docker top"|"docker top "*|"docker version"|"docker version "*|"docker info"|"docker info "*|"docker network ls"|"docker network ls "*|"docker network inspect"|"docker network inspect "*|"docker volume ls"|"docker volume ls "*|"docker volume inspect"|"docker volume inspect "*|"docker system df"|"docker system df "*|"docker port"|"docker port "*|"docker compose ls"|"docker compose ls "*|"docker compose ps"|"docker compose ps "*|"logs"|"logs "*|"host-status"|"host-status "*|"boot-mode"|"docker-mode"|"doctor"|"gemini-login --status"|"git pull"|"git pull "*|"git fetch"|"git fetch "*)
       return 0 ;;
     "host "*)
-      printf '%s\n' "$c" | grep -Eq '^host[[:space:]]+(zpool[[:space:]]+(status|list|history)|zfs[[:space:]]+(list|get)|btrfs[[:space:]]+(filesystem[[:space:]]+(show|usage)|scrub[[:space:]]+status)|df|free|lsblk|blkid|uptime|uname|date|sensors|lscpu|lsusb|lspci|ip[[:space:]]+(addr|route|link)|ss|ps|mount|findmnt|smartctl[[:space:]]+(-n[[:space:]]+standby[[:space:]]+)?(-(a|H|i|x)|--(all|health|info|xall))|mdadm[[:space:]]+--detail|ethtool([[:space:]]+((-[aiSgkPmTc]|--show-[a-z-]+|--statistics)[[:space:]]+)*[A-Za-z0-9._:-]+)?$|docker[[:space:]]+compose[[:space:]]+(ls|ps)|sqlite3[[:space:]]+-readonly)([[:space:]]|$)' && return 0
+      printf '%s\n' "$c" | grep -Eq '^host[[:space:]]+(zpool[[:space:]]+(status|list|history)|zfs[[:space:]]+(list|get)|btrfs[[:space:]]+(filesystem[[:space:]]+(show|usage)|scrub[[:space:]]+status|device[[:space:]]+stats)|mdcmd[[:space:]]+status|virsh[[:space:]]+(list|dominfo|domstate|net-list)|df|du|ls|free|lsblk|blkid|uptime|uname|date|sensors|lscpu|lsusb|lspci|dmesg|ip[[:space:]]+((-br|--brief|-o|--oneline|-4|-6|-s|-j|-c)[[:space:]]+)*(addr|route|link)|ss|ps|mount|findmnt|smartctl[[:space:]]+(-n[[:space:]]+standby[[:space:]]+)?(-(a|H|i|A|x)|--(all|health|info|attributes|xall|scan|scan-open))|hdparm[[:space:]]+-(C|I)|mdadm[[:space:]]+--detail|ethtool([[:space:]]+((-[aiSgkPmTc]|--show-[a-z-]+|--statistics)[[:space:]]+)*[A-Za-z0-9._:-]+)?$|docker[[:space:]]+compose[[:space:]]+(ls|ps)|sqlite3[[:space:]]+-readonly)([[:space:]]|$)' && return 0
       return 1 ;;
     "git -C /workspace/"*)
       printf '%s\n' "$c" | grep -Eq '^git[[:space:]]+-C[[:space:]]+/workspace/[A-Za-z0-9_][A-Za-z0-9._-]*[[:space:]]+(status|log|diff|show|pull|fetch)([[:space:]]|$)' && return 0

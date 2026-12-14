@@ -59,8 +59,8 @@ Press `Ctrl-b` then `d` to land in a container shell while the agent keeps runni
 | Command | What it does |
 |---|---|
 | `tmux attach -t main` | Re-attach to the running agent session |
-| `doctor` / `doctor --prompt-budget` | Run a 2-second health, auth, Remote Control relay health & stuck-prompt check, Docker liveness, sandbox & effective `agentMode` check, disk space, sensitive file permissions (`0600`/`0700`), `GEMINI.md` size, broad-allowlist, audit log, and 9-point `gemini-guard` dry-run self-check (no syslog noise). `--prompt-budget [--strict] [--mode default\|auto] [--compare-auto]` runs the read-only eval |
-| `gemini-config` | Interactive settings helper (`allow-list`, `add-allow [rule]`, `remove-allow <#|rule>`, `reset-allow`, `permission`, `agent-mode [auto\|default\|accept-edits\|plan]`, `pending [--cancel]`, `eval`, `reload-remote`, `refresh`, `remote-qr`) — persists mode preference in `/root/.gemini/.gum-agent-mode`, keeps 3 rolling `0600` `.bak` backups, and live-reloads Remote Control |
+| `doctor` / `doctor --prompt-budget` | Run a 2-second health, auth, Remote Control relay health & stuck-prompt check, Docker liveness, sandbox & effective `agentMode` check, disk space, sensitive file permissions (`0600`/`0700`), `GEMINI.md` size, broad-allowlist, audit log, and 9-point `gemini-guard` dry-run self-check (no syslog noise). `--prompt-budget [--smoke] [--strict] [--mode default\|auto] [--compare-auto]` runs the read-only eval (`--smoke` tests 3 representative tasks for 3× fewer tokens; reserve `--compare-auto` for allowlist/`base.md`/Auto-routing changes) |
+| `gemini-config` | Interactive settings helper (`allow-list`, `add-allow [rule]`, `remove-allow <#|rule>`, `reset-allow`, `permission`, `agent-mode [auto\|default\|accept-edits\|plan]`, `pending [--cancel]`, `eval [--smoke]`, `reload-remote`, `refresh`, `remote-qr`) — persists mode preference in `/root/.gemini/.gum-agent-mode`, keeps 3 rolling `0600` `.bak` backups, and live-reloads Remote Control |
 | `host-status` | Read-only overview of the Unraid host (SMART, disk/flash `df` usage, ZFS, btrfs, array, VMs, plugins, network). Works behind the guardian and in full mode. Wakes spun-down disks |
 | `logs <container> [--tail 500 --since 1h --grep <regex> -i]` | Read sanitized container logs with optional built-in regex filtering (zero prompts, works behind the guardian without `docker inspect`) |
 | `docker-mode` | Print active Docker access mode (`proxy`, `full`, or `none`) |
@@ -92,18 +92,21 @@ If `agy` or `gemini` exits (crash, `/exit`, update), `gemini-session` waits 5 se
 
 ## Built-in Unraid Skills
 
-When using `AGENT_CLI=agy`, four focused Unraid skills are automatically linked into `~/.gemini/config/skills/` (using Antigravity's progressive disclosure, so they use virtually zero context tokens until relevant and never eat into `GEMINI.md`'s 24 KB limit):
+When using `AGENT_CLI=agy`, five focused Unraid skills are automatically linked into `~/.gemini/config/skills/` (using Antigravity's progressive disclosure, so they use virtually zero context tokens until relevant and never eat into `GEMINI.md`'s 24 KB limit):
 
 - `unraid-diagnostics` — read-only triage playbook (container logs, `host-status`, concise root-cause report).
 - `unraid-storage-health` — ZFS, btrfs, Unraid parity array, and SMART counter interpretation.
 - `unraid-docker-management` — Compose Manager Plus & Unraid XML template compatibility rules.
 - `unraid-safe-updates` — pre-update checks, backup verification, and post-update log validation.
+- `unraid-host-reference` — Unraid `/boot/config/` persistence, GUI/XML rules, mounting unmounted shares, `host` wrapper notes, and Unraid `notify` syntax.
 
-## Customizing `GEMINI.md`
+## Customizing `GEMINI.md` & Keeping Tokens Lean
 
 Everything under `## Custom` at the bottom of `/workspace/GEMINI.md` is preserved across restarts and live refreshes, and is automatically visible to Remote Control daemon sessions through the `~/.gemini/config/GEMINI.md` symlink. Add server-specific conventions, maintenance windows, or preferred workflows there.
 
 To keep plenty of room below Antigravity's **24,000-byte** per-file rule cap, the full detected inventory (containers, storage pools/datasets, VMs, plugins, user scripts, network interfaces) is written to `/workspace/ENVIRONMENT.md`, while `/workspace/GEMINI.md` keeps the safety rules, a compact environment summary, and `## Custom`. `generate-gemini-md.sh` prints the exact byte count and remaining `## Custom` headroom on every start — keep very long runbooks in separate files under `/workspace` and reference them from `## Custom`.
+
+> **Runtime token tips:** Filter noisy container logs with `logs <container> --tail 100 --grep <pattern> -i`, and start fresh chats (or run `/compact` / `/new` in `agy`) between unrelated server tasks instead of letting `--continue` carry multi-day context indefinitely.
 
 ## Environment Variables
 
@@ -154,8 +157,9 @@ bash tests/run.sh
 bash tests/proxy-acceptance.sh gemini-unraid-manager:local
 
 # Headless read-only prompt-budget regression eval (inside a signed-in container):
-docker exec gemini-unraid-manager doctor --prompt-budget
+docker exec gemini-unraid-manager doctor --prompt-budget --smoke   # 3-task fast check
+docker exec gemini-unraid-manager doctor --prompt-budget           # full 9-task eval
 
 # Lint all shell scripts:
-shellcheck -x -s bash entrypoint.sh generate-gemini-md.sh host boot-mode docker-mode logs gemini-guard gemini-audit gemini-session gemini-settings-merge gemini-login gemini-config doctor xdg-open agy-remote-daemon host-status guardian guardian-scan guardian-audit guardian-watch healthcheck docker-env docker-wrapper bashrc host-scan.sh tests/run.sh tests/proxy-acceptance.sh tests/prompt-budget.sh
+shellcheck -x -s bash entrypoint.sh generate-gemini-md.sh host boot-mode docker-mode logs gemini-guard gemini-audit gemini-session gemini-settings-merge gemini-login gemini-config doctor xdg-open agy-remote-daemon host-status guardian guardian-scan guardian-audit guardian-watch healthcheck docker-env docker-wrapper bashrc host-scan.sh tests/run.sh tests/suites/*.sh tests/proxy-acceptance.sh tests/prompt-budget.sh
 ```
