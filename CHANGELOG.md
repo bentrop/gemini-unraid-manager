@@ -2,6 +2,21 @@
 
 All notable changes to `gemini-unraid-manager` are documented here.
 
+## 0.5.3 (2026-12-14)
+
+Runtime and evaluation token-optimization release (Community Applications target remains `v0.6.0`; support is via [GitHub Issues](https://github.com/bentrop/gemini-unraid-manager/issues)).
+
+- **Slimmer always-loaded prompt context (~56% smaller `base.md`):**
+  - Trimmed `gemini-md/base.md` from `13,242` bytes to `5,791` bytes (~1,860 fewer tokens on every turn) and `gemini-md/snippets/docker-proxy.md` from `2,171` bytes to `1,276` bytes while keeping every safety rule, permission guideline, untrusted-content check, and security boundary intact.
+  - Moved occasional reference sections (mounting unmounted shares, `host` `nsenter` details, Unraid GUI/XML compatibility, `/boot/config/` persistence model, and `notify` syntax) into a new on-demand 5th Agent Skill (`skills/unraid-host-reference/SKILL.md`), loaded only when relevant.
+  - Tightened CI checks to enforce `base.md < 6,500` bytes and generated `GEMINI.md < 10,000` bytes, and updated `docs/usage.md` with runtime token-saving tips.
+- **Expanded Auto-mode read-only fast paths (`gemini-guard`):**
+  - Extended `is_ro_external_cmd` to bypass the empty sandbox up front for all remaining shipped read-only external allowlist commands (`docker images`, `docker image inspect`, `host btrfs device stats`, `host mdcmd status`, `host virsh list/dominfo/domstate/net-list`, `host du/ls/dmesg`, `host smartctl -A/--scan/--scan-open`, `host hdparm -C/-I`, and `host ip addr/route/link`), avoiding doomed sandbox attempts and 3–11 s Auto-reviewer LLM round-trips.
+  - Added explicit negative guards before matching so mutating variants (`host ip add/del/set/...`, `host dmesg -c/-C/--clear`, and `git -c/--config-env/--exec=`) never fast-path.
+- **Fast 3-task `--smoke` prompt-budget eval:**
+  - Added `--smoke` (`health`, `logs`, `disks`) to `tests/prompt-budget.sh`, `doctor --prompt-budget --smoke`, and `gemini-config eval --smoke` (~3× fewer eval tokens on routine patch checks; menu option `9` defaults to `[S/f]`).
+- **Modular test suite (`tests/suites/`):** Split `tests/run.sh` into five sourced suites (`tests/suites/01-scanner.sh` through `tests/suites/05-auto-and-eval.sh`) and added regression coverage for the new fast paths and `--smoke` CLI flags.
+
 ## 0.5.2 (2026-12-14)
 
 Bug-fix and reliability release following live soak testing of `v0.5.1` (Community Applications target remains `v0.6.0`; support is via [GitHub Issues](https://github.com/bentrop/gemini-unraid-manager/issues)).
