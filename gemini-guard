@@ -577,38 +577,37 @@ INSTR_FILES="((^|/|[\"'])(GEMINI|AGENTS|ENVIRONMENT)\.md${T}|(^|/)\.gemini/(conf
 DOCKER_HOSTY="(--privileged|--pid[= ]host|--net(work)?[= ]host|--ipc[= ]host|--userns[= ]host|--uts[= ]host|--cgroupns[= ]host|--cap-add|--security-opt|--device([[:space:]]|=)|(-v|--volume)([[:space:]]*|=)[\"']?/(:|(boot|dev|etc|root|proc|sys|var/run|run)([:/\"'[:space:]]|$))|--mount[[:space:]]*[^[:space:]]*(source|src)=/(,|(boot|dev|etc|root|proc|sys|var/run|run)([,/\"'[:space:]]|$))|docker\.sock)"
 FLASH_TOUCH="(>>?\|?[[:space:]]*${Q}${FLASH}|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*${Q}${FLASH})"
 
+# Unified ask-tier list preserving exact priority order. Each entry is
+# "<src>|<label>|<extended regex>" where <src> is:
+#   u = match $unquoted_norm (prevents quoted | / > / < false positives)
+#   n = match $norm (catches obfuscated tokens like mk''fs, s\h, inline flags)
 ask_rules=(
-  "runs code hidden in encoded form (or via eval), so nobody can read what it does first. Deny it unless you know exactly where it came from|(base(64|32)[[:space:]]+(-d|--decode)[^|;&]*>>?|${INVOKE}eval${T})"
-  "touches security guardrail configuration, audit files, container scripts, or ~/.gemini internals (for example copying, symlinking, or globbing them). Check the source and destination before approving|(>>?\|?[[:space:]]*${Q}[^[:space:];&|]*${GUARD_FILES}|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*${GUARD_FILES}|${B}(ln|mv|rm|chmod|chown|cp|rsync|tar|zip|install|unlink)[[:space:]]+[^;&|]*${PROTECTED_DIRS})"
-  "writes to a credential, SSH, or authentication file (~/.ssh, ~/.git-credentials, ~/.gitconfig, ~/.netrc, ~/.config/gh, ~/.docker/config.json). Changes here can grant remote login or alter stored tokens; review carefully before approving|(>>?\|?[[:space:]]*${Q}[^[:space:];&|]*${CRED_FILES}|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*${CRED_FILES})"
-  "edits this agent's own instruction or rule files. Review the change carefully before approving|(>>?\|?[[:space:]]*${Q}[^[:space:];&|]*${INSTR_FILES}|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*${INSTR_FILES})"
-  "runs inline code or installs packages (including piped scripts), which can run arbitrary commands or write files. Check the code or package name before approving|(${INVOKE}(npx${T}|npm[[:space:]]+(install|i|exec|run)${T}|node[[:space:]]+[^;&|]*((-e|-p)${T}|(--eval|--print)(=|${T}))|python[0-9.]*[[:space:]]+[^;&|]*-c${T}|perl[[:space:]]+[^;&|]*(-[[:alpha:]]*[eE]|-[[:alpha:]]*i)|ruby[[:space:]]+[^;&|]*-e${T}|php[[:space:]]+[^;&|]*-r${T}|lua[[:space:]]+[^;&|]*-e${T})|${B}(g|m)?awk[[:space:]]+[^;&|]*system[[:space:]]*\()"
-  "executes a script from a temporary directory (/tmp or /dev/shm), which could run commands written earlier without showing them here. Read the script before approving|(${CMD_START}(/[^[:space:]\"']*/)?(${SH}|source|\.|python[0-9.]*|node|perl|ruby|php)[[:space:]]+(-[a-bd-zA-Z]+[[:space:]]+)*${Q}/(tmp|dev/shm)/|${INVOKE}(/tmp/|/dev/shm/)[^[:space:];&|]+)"
-  "connects to another computer, the internet or a network share, possibly one on this server. Check where it connects and what it sends or writes there: data could leave the server, or files could be written past this container's protections|(${NET_CALL}|${B}${RSYNC_REMOTE})"
-  "starts a container with elevated access to the host (host network or processes, extra privileges, devices, host paths or the Docker socket; up to full root). Approve only if you know why it needs that|${B}docker[[:space:]]+(run|create)[^;&|]*${DOCKER_HOSTY}"
-  "runs a command inside another container (docker exec), which can reach that container's mounts and privileges outside this container's view|${B}docker[[:space:]]+exec${T}"
-  "deletes Docker containers, images, networks or volumes. Data in a deleted volume is gone for good; check the names|${B}docker[[:space:]]+(rm|rmi|system[[:space:]]+prune|(volume|image|container|network)[[:space:]]+(rm|prune))${T}"
-  "stops and removes an entire Docker Compose stack (docker compose down). All services in that stack will go offline (and volumes are deleted if -v is passed); check the project or file name|${B}docker([[:space:]]+compose|-compose)([[:space:]]+[^;&|]+)*[[:space:]]+down${T}"
-  "stops or kills multiple Docker containers in one command|${B}docker[[:space:]]+(stop|kill|pause)([[:space:]]+[^;&|]*\\\$\\(|([[:space:]]+-[^[:space:];&|]+)*[[:space:]]+[^-[:space:];&|]+[[:space:]]+[^-[:space:];&|]+)"
-  "runs a destructive Git command (reset --hard, clean -f, or force push) that permanently discards uncommitted work or rewrites remote history|${B}git[[:space:]]+([^;&|]*[[:space:]])?(reset[[:space:]]+([^;&|]*[[:space:]])?--hard|clean[[:space:]]+([^;&|]*[[:space:]])?(-[[:alpha:]]*f[[:alpha:]]*|--force)|push[[:space:]]+([^;&|]*[[:space:]])?(-f|--force(-with-lease)?))${T}"
-  "deletes or rolls back a ZFS/btrfs snapshot or dataset. The data in it, or everything newer than the snapshot, is lost|(${B}zfs[[:space:]]+(destroy|rollback)${T}|${B}btrfs[[:space:]]+subvolume[[:space:]]+delete${T})"
-  "changes mounts or namespaces. This can lift protections set up for this container, such as a read-only flash drive|${INVOKE}(mount|umount|nsenter|unshare|chroot)${T}"
-  "controls an Unraid service from here. A service started this way can keep this container's restrictions, such as a read-only flash drive; better use the Unraid GUI|${INVOKE}(etc/rc\.d/rc\.[^[:space:]]+|service|systemctl|rc\.[[:alnum:].-]+)${T}"
-  "installs, removes or updates Unraid plugins or packages on the host. A plugin runs its own scripts as root on the host, outside this container's protections; check where it comes from|${INVOKE}(plugin[[:space:]]+(install|remove|update)|installplg|installpkg|upgradepkg|removepkg)${T}"
-  "changes a disk's SMART or drive settings (SMART on/off, offline tests, autosave, standby, write cache, APM). Reading with smartctl -a/-H/-i/-x or hdparm -C/-I stays silent|(${B}smartctl[[:space:]]+([^;&|]*[[:space:]])?(-[[:alpha:]]*[sSo]([[:space:]]|=|$)|--(smart|offlineauto|saveauto|set)(=|[[:space:]]))|${B}hdparm[[:space:]]+([^;&|]*[[:space:]])?(-[[:alpha:]]*[SBWMAaKkYyZ]([0-9[:space:]]|$)|--yes-i-know-what-i-am-doing${T}))"
-  "clears the kernel ring buffer (dmesg -c/-C). Reading dmesg without clear flags stays silent|${B}dmesg[[:space:]]+([^;&|]*[[:space:]])?(-[[:alpha:]]*[cC][[:alpha:]]*|--(clear|read-clear))${T}"
-  "uses git flags that can write files (--output) or run arbitrary commands (-c, --ext-diff). Plain read-only git status/log/diff/show stays silent|${B}git[[:space:]]+([^;&|]*[[:space:]])?(-c|--output|--ext-diff)(=|[[:space:]]|$)"
-  "writes into another process's file system through /proc/<pid>/root. With the host's processes visible that is the host itself, flash drive included, past this container's protections|(>>?\|?[[:space:]]*|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*)${Q}${PROC_ROOT}"
-  "runs find with -delete/-exec or xargs with a file-modifying command. Review the target paths and action carefully before approving|(${B}find[[:space:]]+([^;&|]*[[:space:]])?(-delete|-exec|-execdir|-ok|-okdir)${T}|${B}xargs[[:space:]]+([^;&|]*[[:space:]])?(rm|mv|cp|chmod|chown|truncate|unlink|tee|sponge|sh|bash|dash|zsh|install|sed|dd|touch|mkdir|ln|link|rmdir|rsync|patch|python[0-9.]*|perl|node|ruby|php|tar|unzip|git)${T})"
-  "hands work to a host service that runs it outside this container (cron, at, or emcmd for the Unraid web interface). That work is not bound by this container's protections, such as a read-only flash drive|(${INVOKE}(crontab([[:space:]]+-u[[:space:]]+[^-[:space:]][^[:space:]]*)?([[:space:]]+(-[^lu[:space:]]|-l[^[:space:]]|[^-[:space:]]|-${T})|[[:space:]]*([;&|<>)\"']|$))|at[[:space:]]+(-|now|noon|midnight|teatime|tomorrow|next|[0-9]{1,2}(:[0-9]{2}|[[:space:]]*[ap]m))|batch([[:space:]]+-|[[:space:]]*([;&|<>)\"']|$))|emcmd${T})|(>>?\|?[[:space:]]*|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*)${Q}/(etc/cron|var/spool/cron))"
-)
-
-# Operator/pipe-sensitive rules checked against $unquoted_norm so quoted
-# patterns (such as `logs plex --grep "error|sh"`) do not false-positive.
-unquoted_ask_rules=(
-  "downloads a program from the internet and runs it right away, unseen. Approve only if you know and trust the source|((curl|wget)[^|;&]*\|[[:space:]]*(sudo[[:space:]]+)?${SH}${T}|${SH}[[:space:]]+-c[[:space:]]+${Q}\\\$\((curl|wget)|<\((curl|wget))"
-  "runs code hidden in encoded form (or via eval), so nobody can read what it does first. Deny it unless you know exactly where it came from|(base(64|32)[[:space:]]+(-d|--decode)[^|;&]*\|[[:space:]]*(sudo[[:space:]]+)?(${SH}|python[0-9.]*|perl|node)|(xxd|od)[[:space:]]+[^|;&]*\|[[:space:]]*(sudo[[:space:]]+)?${SH}${T})"
-  "runs inline code or installs packages (including piped scripts), which can run arbitrary commands or write files. Check the code or package name before approving|((\||<<<?)[[:space:]]*(sudo[[:space:]]+)?(/usr/bin/|/bin/|/usr/local/bin/)?(python[0-9.]*|node|perl|ruby|php|${SH})${T}|${INVOKE}(python[0-9.]*|node|perl|ruby|php)[[:space:]]+[^;&|]*<<<?)"
+  "u|downloads a program from the internet and runs it right away, unseen. Approve only if you know and trust the source|((curl|wget)[^|;&]*\|[[:space:]]*(sudo[[:space:]]+)?${SH}${T}|${SH}[[:space:]]+-c[[:space:]]+(_Q_[[:space:]]*;[[:space:]]*)?${Q}\\\$\((curl|wget)|<\((curl|wget))"
+  "u|runs code hidden in encoded form (or via eval), so nobody can read what it does first. Deny it unless you know exactly where it came from|(base(64|32)[[:space:]]+(-d|--decode)[^|;&]*\|[[:space:]]*(sudo[[:space:]]+)?(${SH}|python[0-9.]*|perl|node)|(xxd|od)[[:space:]]+[^|;&]*\|[[:space:]]*(sudo[[:space:]]+)?${SH}${T})"
+  "n|runs code hidden in encoded form (or via eval), so nobody can read what it does first. Deny it unless you know exactly where it came from|(base(64|32)[[:space:]]+(-d|--decode)[^|;&]*>>?|${INVOKE}eval${T})"
+  "n|touches security guardrail configuration, audit files, container scripts, or ~/.gemini internals (for example copying, symlinking, or globbing them). Check the source and destination before approving|(>>?\|?[[:space:]]*${Q}[^[:space:];&|]*${GUARD_FILES}|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*${GUARD_FILES}|${B}(ln|mv|rm|chmod|chown|cp|rsync|tar|zip|install|unlink)[[:space:]]+[^;&|]*${PROTECTED_DIRS})"
+  "n|writes to a credential, SSH, or authentication file (~/.ssh, ~/.git-credentials, ~/.gitconfig, ~/.netrc, ~/.config/gh, ~/.docker/config.json). Changes here can grant remote login or alter stored tokens; review carefully before approving|(>>?\|?[[:space:]]*${Q}[^[:space:];&|]*${CRED_FILES}|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*${CRED_FILES})"
+  "n|edits this agent's own instruction or rule files. Review the change carefully before approving|(>>?\|?[[:space:]]*${Q}[^[:space:];&|]*${INSTR_FILES}|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*${INSTR_FILES})"
+  "u|runs inline code or installs packages (including piped scripts), which can run arbitrary commands or write files. Check the code or package name before approving|((\||<<<?)[[:space:]]*(sudo[[:space:]]+)?(/usr/bin/|/bin/|/usr/local/bin/)?(python[0-9.]*|node|perl|ruby|php|${SH})${T}|${INVOKE}(python[0-9.]*|node|perl|ruby|php)[[:space:]]+[^;&|]*<<<?)"
+  "n|runs inline code or installs packages (including piped scripts), which can run arbitrary commands or write files. Check the code or package name before approving|(${INVOKE}(npx${T}|npm[[:space:]]+(install|i|exec|run)${T}|node[[:space:]]+[^;&|]*((-e|-p)${T}|(--eval|--print)(=|${T}))|python[0-9.]*[[:space:]]+[^;&|]*-c${T}|perl[[:space:]]+[^;&|]*(-[[:alpha:]]*[eE]|-[[:alpha:]]*i)|ruby[[:space:]]+[^;&|]*-e${T}|php[[:space:]]+[^;&|]*-r${T}|lua[[:space:]]+[^;&|]*-e${T})|${B}(g|m)?awk[[:space:]]+[^;&|]*system[[:space:]]*\()"
+  "n|executes a script from a temporary directory (/tmp or /dev/shm), which could run commands written earlier without showing them here. Read the script before approving|(${CMD_START}(/[^[:space:]\"']*/)?(${SH}|source|\.|python[0-9.]*|node|perl|ruby|php)[[:space:]]+(-[a-bd-zA-Z]+[[:space:]]+)*${Q}/(tmp|dev/shm)/|${INVOKE}(/tmp/|/dev/shm/)[^[:space:];&|]+)"
+  "n|connects to another computer, the internet or a network share, possibly one on this server. Check where it connects and what it sends or writes there: data could leave the server, or files could be written past this container's protections|(${NET_CALL}|${B}${RSYNC_REMOTE})"
+  "n|starts a container with elevated access to the host (host network or processes, extra privileges, devices, host paths or the Docker socket; up to full root). Approve only if you know why it needs that|${B}docker[[:space:]]+(run|create)[^;&|]*${DOCKER_HOSTY}"
+  "n|runs a command inside another container (docker exec), which can reach that container's mounts and privileges outside this container's view|${B}docker[[:space:]]+exec${T}"
+  "n|deletes Docker containers, images, networks or volumes. Data in a deleted volume is gone for good; check the names|${B}docker[[:space:]]+(rm|rmi|system[[:space:]]+prune|(volume|image|container|network)[[:space:]]+(rm|prune))${T}"
+  "n|stops and removes an entire Docker Compose stack (docker compose down). All services in that stack will go offline (and volumes are deleted if -v is passed); check the project or file name|${B}docker([[:space:]]+compose|-compose)([[:space:]]+[^;&|]+)*[[:space:]]+down${T}"
+  "n|stops or kills multiple Docker containers in one command|${B}docker[[:space:]]+(stop|kill|pause)([[:space:]]+[^;&|]*\\\$\\(|([[:space:]]+-[^[:space:];&|]+)*[[:space:]]+[^-[:space:];&|]+[[:space:]]+[^-[:space:];&|]+)"
+  "n|runs a destructive Git command (reset --hard, clean -f, or force push) that permanently discards uncommitted work or rewrites remote history|${B}git[[:space:]]+([^;&|]*[[:space:]])?(reset[[:space:]]+([^;&|]*[[:space:]])?--hard|clean[[:space:]]+([^;&|]*[[:space:]])?(-[[:alpha:]]*f[[:alpha:]]*|--force)|push[[:space:]]+([^;&|]*[[:space:]])?(-f|--force(-with-lease)?))${T}"
+  "n|deletes or rolls back a ZFS/btrfs snapshot or dataset. The data in it, or everything newer than the snapshot, is lost|(${B}zfs[[:space:]]+(destroy|rollback)${T}|${B}btrfs[[:space:]]+subvolume[[:space:]]+delete${T})"
+  "n|changes mounts or namespaces. This can lift protections set up for this container, such as a read-only flash drive|${INVOKE}(mount|umount|nsenter|unshare|chroot)${T}"
+  "n|controls an Unraid service from here. A service started this way can keep this container's restrictions, such as a read-only flash drive; better use the Unraid GUI|${INVOKE}(etc/rc\.d/rc\.[^[:space:]]+|service|systemctl|rc\.[[:alnum:].-]+)${T}"
+  "n|installs, removes or updates Unraid plugins or packages on the host. A plugin runs its own scripts as root on the host, outside this container's protections; check where it comes from|${INVOKE}(plugin[[:space:]]+(install|remove|update)|installplg|installpkg|upgradepkg|removepkg)${T}"
+  "n|changes a disk's SMART or drive settings (SMART on/off, offline tests, autosave, standby, write cache, APM). Reading with smartctl -a/-H/-i/-x or hdparm -C/-I stays silent|(${B}smartctl[[:space:]]+([^;&|]*[[:space:]])?(-[[:alpha:]]*[sSo]([[:space:]]|=|$)|--(smart|offlineauto|saveauto|set)(=|[[:space:]]))|${B}hdparm[[:space:]]+([^;&|]*[[:space:]])?(-[[:alpha:]]*[SBWMAaKkYyZ]([0-9[:space:]]|$)|--yes-i-know-what-i-am-doing${T}))"
+  "n|clears the kernel ring buffer (dmesg -c/-C). Reading dmesg without clear flags stays silent|${B}dmesg[[:space:]]+([^;&|]*[[:space:]])?(-[[:alpha:]]*[cC][[:alpha:]]*|--(clear|read-clear))${T}"
+  "n|uses git flags that can write files (--output) or run arbitrary commands (-c, --ext-diff). Plain read-only git status/log/diff/show stays silent|${B}git[[:space:]]+([^;&|]*[[:space:]])?(-c|--output|--ext-diff)(=|[[:space:]]|$)"
+  "n|writes into another process's file system through /proc/<pid>/root. With the host's processes visible that is the host itself, flash drive included, past this container's protections|(>>?\|?[[:space:]]*|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*)${Q}${PROC_ROOT}"
+  "n|runs find with -delete/-exec or xargs with a file-modifying command. Review the target paths and action carefully before approving|(${B}find[[:space:]]+([^;&|]*[[:space:]])?(-delete|-exec|-execdir|-ok|-okdir)${T}|${B}xargs[[:space:]]+([^;&|]*[[:space:]])?(rm|mv|cp|chmod|chown|truncate|unlink|tee|sponge|sh|bash|dash|zsh|install|sed|dd|touch|mkdir|ln|link|rmdir|rsync|patch|python[0-9.]*|perl|node|ruby|php|tar|unzip|git)${T})"
+  "n|hands work to a host service that runs it outside this container (cron, at, or emcmd for the Unraid web interface). That work is not bound by this container's protections, such as a read-only flash drive|(${INVOKE}(crontab([[:space:]]+-u[[:space:]]+[^-[:space:]][^[:space:]]*)?([[:space:]]+(-[^lu[:space:]]|-l[^[:space:]]|[^-[:space:]]|-${T})|[[:space:]]*([;&|<>)\"']|$))|at[[:space:]]+(-|now|noon|midnight|teatime|tomorrow|next|[0-9]{1,2}(:[0-9]{2}|[[:space:]]*[ap]m))|batch([[:space:]]+-|[[:space:]]*([;&|<>)\"']|$))|emcmd${T})|(>>?\|?[[:space:]]*|${B}${WRITE_VERBS}[[:space:]]+[^;&|]*)${Q}/(etc/cron|var/spool/cron))"
 )
 
 # Check raw $cmd for ANSI-C hex/octal/unicode escapes ($'\x6d...') before
@@ -618,17 +617,13 @@ if printf '%s\n' "$cmd" | grep -Eq -- "\\\$'[^']*\\\\(x[0-9a-fA-F]|u[0-9a-fA-F]|
 fi
 
 for rule in "${ask_rules[@]}"; do
-  label=${rule%%|*}
-  regex=${rule#*|}
-  if printf '%s\n' "$norm" | grep -Eq -- "$regex"; then
-    emit_ask "gemini-guard: $label."
-  fi
-done
-
-for rule in "${unquoted_ask_rules[@]}"; do
-  label=${rule%%|*}
-  regex=${rule#*|}
-  if printf '%s\n' "$unquoted_norm" | grep -Eq -- "$regex"; then
+  src=${rule%%|*}
+  rest=${rule#*|}
+  label=${rest%%|*}
+  regex=${rest#*|}
+  target="$norm"
+  [ "$src" = "u" ] && target="$unquoted_norm"
+  if printf '%s\n' "$target" | grep -Eq -- "$regex"; then
     emit_ask "gemini-guard: $label."
   fi
 done
