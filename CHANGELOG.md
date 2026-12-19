@@ -2,6 +2,13 @@
 
 All notable changes to `gemini-unraid-manager` are documented here.
 
+## 0.6.0 (2026-12-19)
+
+Initial **Unraid Community Applications** release following multi-day soak testing of `v0.5.3` (support via [GitHub Issues](https://github.com/bentrop/gemini-unraid-manager/issues)).
+
+- **Clean single-repo Community Applications layout:** Removed duplicate root `unraid-template*.xml` copies so `ca.unraid.net`'s recursive XML scanner sees only `ca_profile.xml` and the two canonical templates under `templates/` (enforced in CI, with `tests/proxy-acceptance.sh` updated to read `templates/gemini-unraid-manager-guardian.xml`).
+- **Clearer Unraid installation & CLI guidance:** Expanded `README.md`, `docs/getting-started.md`, `docs/usage.md`, `compose.yaml`, and the manager XML template with explicit step-by-step Unraid instructions for installing both **with Guardian mode (recommended default)** and **without Guardian mode (opt-in raw Docker socket)**, and clearly marked `AGENT_CLI=gemini` as experimental and untested (stick with default `agy`).
+
 ## 0.5.3 (2026-12-14)
 
 Runtime and evaluation token-optimization release (Community Applications target remains `v0.6.0`; support is via [GitHub Issues](https://github.com/bentrop/gemini-unraid-manager/issues)).

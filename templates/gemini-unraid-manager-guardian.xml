@@ -26,6 +26,9 @@ Install it before gemini-unraid-manager, enable Autostart, and keep it above gem
 **Disclaimer &amp; Credits**
 Unofficial community port of mygrexit/claude-unraid-manager (socket proxy idea and first version by drxen00). Not affiliated with or endorsed by Google LLC or Lime Technology (Unraid).</Overview>
   <Changes>
+### 0.6.0
+- **Initial Unraid Community Applications release:** Synchronized with `gemini-unraid-manager` `v0.6.0` (single canonical `templates/` repository layout for clean CA validation).
+
 ### 0.5.3
 - Maintenance &amp; image sync with `gemini-unraid-manager` `v0.5.3` (update together; Community Applications target remains `v0.6.0`).
 

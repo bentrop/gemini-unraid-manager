@@ -1,6 +1,8 @@
 # Getting Started
 
-A step-by-step walk from an empty Docker tab to a working Antigravity CLI (`agy`) or Gemini CLI (`gemini`) session on your Unraid server — with the guardian safety boundary, first-time sign-in, and Remote Control from your browser or phone. Read the [README](../README.md) first for what this is and what it is not; see [security.md](security.md) for how the guardian and guardrails work.
+A step-by-step walk from an empty Docker tab to a working Antigravity CLI (`agy`) session on your Unraid server — covering both **Guardian mode (recommended default)** and **without Guardian (full access)**, first-time sign-in, and Remote Control from your browser or phone. Read the [README](../README.md) first for what this is and what it is not; see [security.md](security.md) for how the guardian and guardrails work.
+
+> **CLI choice (`AGENT_CLI`):** Stick with the default **`agy`** — almost everyone is better off with `agy`. The optional `AGENT_CLI=gemini` mode (`@google/gemini-cli`) is **fully experimental and untested**.
 
 ## 1. What you need
 
@@ -14,41 +16,52 @@ A step-by-step walk from an empty Docker tab to a working Antigravity CLI (`agy`
 
 ## 2. Install on Unraid
 
-By default, new installs use **two containers from the same image**:
-1. **`gemini-unraid-manager-guardian`** holds the Docker socket and exposes a filtered Docker API + read-only host scan (`host-status`).
-2. **`gemini-unraid-manager`** runs `agy` or `gemini` without ever touching the raw Docker socket.
+You can install Gemini Unraid Manager in two modes:
 
-*(Need `host …` commands or full Docker management? See [Switching Guardian ↔ Full Access](../README.md#switching-guardian--full-access-raw-docker-socket).)*
+- **With Guardian mode (recommended default):** Two containers from the same image. `gemini-unraid-manager-guardian` holds the Docker socket and exposes a restricted Docker proxy + read-only `host-status` + Unraid syslog audit sink; `gemini-unraid-manager` never touches the raw Docker socket.
+- **Without Guardian mode (full access / raw Docker socket):** Only `gemini-unraid-manager` is installed, with `/var/run/docker.sock` mounted read/write. Unlocks full Docker management and `host ...` commands as root on Unraid (`gemini-guard` reduces accidents, not a security boundary).
 
-### Option A: Unraid Compose Manager Plus (recommended)
+### Option A: Unraid Community Applications (Apps tab) / XML Templates
 
-1. Open the Unraid web UI → **Docker** tab → scroll to **Compose** → click **Add New Stack**.
-2. Name the stack `gemini-unraid-manager` and click **OK**.
-3. Click the gear icon → **Edit Stack** → **Compose File** and paste [`compose.yaml`](../compose.yaml).
-4. Review the settings before saving:
-   - **`AGENT_CLI`**: `agy` (default — **if you are not sure what to choose, stick with `agy`**; supports **Google AI Pro/Ultra** sign-in and automatic **Remote Control**) or `gemini` (`@google/gemini-cli` — for `GEMINI_API_KEY`, Vertex AI, or Enterprise Code Assist).
-   - **`REMOTE_CONTROL` / `REMOTE_CONTROL_NAME`**: `"true"` (default) runs Antigravity's named Remote Control daemon automatically when `AGENT_CLI=agy`, keeping one stable instance name (default: container hostname, e.g. `gemini-unraid-manager`). Set `REMOTE_CONTROL="false"` or `REMOTE_CONTROL_NAME="off"` for Console/SSH only.
-   - **Volume paths**: change `/mnt/user/appdata/gemini-unraid-manager/...` if your appdata lives on a specific pool (e.g. `/mnt/cache/appdata/...`). Touching a non-existent path under `/mnt/user` causes Unraid to create a new share.
-   - **`TZ` / `GEMINI_LANG`**: set your timezone (e.g. `Europe/Berlin`) and optional language for answers and permission explanations (`de`, `fr`, `es`, …).
-   - **Auth**: leave API key / Vertex AI variables commented out to sign in with Google OAuth, or uncomment them to skip OAuth.
-5. Click **Save Changes**, then click **Compose Up**.
+#### With Guardian mode (default)
 
-### Option B: Unraid Docker XML templates
-
-1. **Install the guardian first:** Load [`templates/gemini-unraid-manager-guardian.xml`](../templates/gemini-unraid-manager-guardian.xml) (**Docker** → **Add Container**). Leave all fields at defaults, click **Apply**, enable **Autostart**, and drag `gemini-unraid-manager-guardian` **above** `gemini-unraid-manager` in the Docker tab so it starts first at boot.
-2. **Install the manager:** Load [`templates/gemini-unraid-manager.xml`](../templates/gemini-unraid-manager.xml). Settings worth checking:
+1. **Install the guardian first:** In Unraid's **Apps** tab, install **`gemini-unraid-manager-guardian`** (or load [`templates/gemini-unraid-manager-guardian.xml`](../templates/gemini-unraid-manager-guardian.xml) via **Docker** → **Add Container**). Leave all fields at defaults, click **Apply**, enable **Autostart**, and drag `gemini-unraid-manager-guardian` **above** `gemini-unraid-manager` in the Docker tab so it starts first at boot.
+2. **Install the manager:** In **Apps**, install **`gemini-unraid-manager`** (or load [`templates/gemini-unraid-manager.xml`](../templates/gemini-unraid-manager.xml)). Settings worth checking:
 
 | Field | What to do |
 |---|---|
-| **Guardian** | Leave `/var/run/gemini-guardian` → `/run/guardian` (read-only). Only swap for `/var/run/docker.sock` if you explicitly want root-equivalent full access. |
-| **Agent CLI** | `agy` (default — stick with `agy` if unsure; Google AI Pro/Ultra + Remote Control) or `gemini` (API key / Vertex AI / Enterprise). |
+| **Guardian** | Leave `/var/run/gemini-guardian` → `/run/guardian` (read-only). |
+| **Agent CLI** | Leave **`agy`** (default and recommended for almost everyone). `gemini` is experimental and untested. |
 | **Remote Control** / **Name** | Leave `true` for `https://antigravity.google.com` with one stable name (default: container hostname), or set `false` / `off` to disable. |
 | **Data** and **Workspace** | Default is `/mnt/user/appdata/gemini-unraid-manager/...`. Adjust both if your appdata lives elsewhere (e.g. `/mnt/cache/appdata`). |
 | **Timezone** / **Language** | Your timezone (e.g. `Europe/Berlin`) and optional language for answers & permission explanations. |
 | **Gemini API Key** | Leave empty for Google OAuth sign-in, or enter an AI Studio key. |
 | **Unraid Boot Config** | Leave read-only. |
 
-Do **not** enable Privileged on `gemini-unraid-manager`. Only the guardian runs privileged (with `--network none`) for its read-only host scan.
+#### Without Guardian mode (full access / raw Docker socket)
+
+1. **Skip** installing `gemini-unraid-manager-guardian`.
+2. Install **`gemini-unraid-manager`** from **Apps** (or [`templates/gemini-unraid-manager.xml`](../templates/gemini-unraid-manager.xml)), and adjust the template before clicking **Apply**:
+   - **Remove** the **Guardian** path (`/var/run/gemini-guardian` → `/run/guardian`).
+   - Click **Add another Path**, set **Container Path** `/var/run/docker.sock`, **Host Path** `/var/run/docker.sock`, **Access Mode** `Read/Write`.
+   - *(Optional — enables `agy` **Auto** mode for fewer routine prompts while keeping every `gemini-guard` block and force-ask active)* Toggle **Basic View → Advanced View** (top right) and append `--security-opt seccomp=unconfined --security-opt systempaths=unconfined` to **Extra Parameters**. (Keep these **off** in Guardian mode so host `/proc/sys` stays protected.)
+3. Adjust **Data**, **Workspace**, **Timezone**, and **Language** as above, leave `AGENT_CLI=agy`, and click **Apply**.
+
+Do **not** enable Privileged on `gemini-unraid-manager` in either mode. Only the guardian runs privileged (with `--network none`) for its read-only host scan.
+
+### Option B: Unraid Compose Manager Plus
+
+1. Open the Unraid web UI → **Docker** tab → scroll to **Compose** → click **Add New Stack**.
+2. Name the stack `gemini-unraid-manager` and click **OK**.
+3. Click the gear icon → **Edit Stack** → **Compose File** and paste [`compose.yaml`](../compose.yaml).
+4. Review the settings before saving:
+   - **Guardian vs. without Guardian:** `compose.yaml` uses **Guardian mode** out of the box. To run **without Guardian** (full access), delete the `gemini-unraid-manager-guardian` service and `depends_on:`, swap `/var/run/gemini-guardian:/run/guardian:ro` for `/var/run/docker.sock:/var/run/docker.sock:rw`, and optionally add `security_opt: [seccomp=unconfined, systempaths=unconfined]` for `agy` Auto mode.
+   - **`AGENT_CLI`**: Leave **`agy`** (default and recommended for almost everyone — supports **Google AI Pro/Ultra** sign-in and automatic **Remote Control**). `gemini` (`@google/gemini-cli`) is **experimental and untested**.
+   - **`REMOTE_CONTROL` / `REMOTE_CONTROL_NAME`**: `"true"` (default) runs Antigravity's named Remote Control daemon automatically when `AGENT_CLI=agy`, keeping one stable instance name (default: container hostname, e.g. `gemini-unraid-manager`). Set `REMOTE_CONTROL="false"` or `REMOTE_CONTROL_NAME="off"` for Console/SSH only.
+   - **Volume paths**: change `/mnt/user/appdata/gemini-unraid-manager/...` if your appdata lives on a specific pool (e.g. `/mnt/cache/appdata/...`). Touching a non-existent path under `/mnt/user` causes Unraid to create a new share.
+   - **`TZ` / `GEMINI_LANG`**: set your timezone (e.g. `Europe/Berlin`) and optional language for answers and permission explanations (`de`, `fr`, `es`, …).
+   - **Auth**: leave API key / Vertex AI variables commented out to sign in with Google OAuth, or uncomment them to skip OAuth.
+5. Click **Save Changes**, then click **Compose Up**.
 
 ## 3. Check the startup log
 

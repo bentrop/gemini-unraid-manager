@@ -12,21 +12,17 @@ After completing the soak items in [`docs/ca-readiness.md`](ca-readiness.md) on 
    - `<Repository>` stays `ghcr.io/bentrop/gemini-unraid-manager:latest` (no `<Beta>` tag).
    - `<Support>` stays `https://github.com/bentrop/gemini-unraid-manager/issues`.
    - Add a `### 0.6.0` heading at the top of `<Changes>`.
-2. **Sync root XML templates (CI enforces byte-identical copies):**
-   ```bash
-   cp templates/gemini-unraid-manager.xml unraid-template.xml
-   cp templates/gemini-unraid-manager-guardian.xml unraid-template-guardian.xml
-   ```
-3. **Update `CHANGELOG.md` and `docs/ca-readiness.md`:**
+   - Ensure no duplicate `.xml` files exist outside `templates/` (only `ca_profile.xml` at repo root).
+2. **Update `CHANGELOG.md` and `docs/ca-readiness.md`:**
    - Add `## 0.6.0 (YYYY-MM-DD)` in `CHANGELOG.md` and check off the soak items in `docs/ca-readiness.md`.
-4. **Commit, push `main`, and verify CI is 100% green BEFORE tagging:**
+3. **Commit, push `main`, and verify CI is 100% green BEFORE tagging:**
    ```bash
-   git add templates/ unraid-template.xml unraid-template-guardian.xml CHANGELOG.md docs/ca-readiness.md
+   git add templates/ CHANGELOG.md docs/ca-readiness.md
    git commit -m "Release v0.6.0: Community Applications submission"
    git push origin main
    gh run watch -R bentrop/gemini-unraid-manager --exit-status
    ```
-5. **Tag and push `v0.6.0`:**
+4. **Tag and push `v0.6.0`:**
    ```bash
    git tag -a v0.6.0 -m "v0.6.0: initial Community Applications submission"
    git push origin v0.6.0

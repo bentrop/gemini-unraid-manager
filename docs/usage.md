@@ -78,9 +78,9 @@ If `agy` or `gemini` exits (crash, `/exit`, update), `gemini-session` waits 5 se
 
 ## Choosing a CLI (`AGENT_CLI`) & Config Files
 
-> **Not sure which one to pick?** Stick with the default **`AGENT_CLI=agy`**. It covers personal Google AI Pro/Ultra sign-in and browser/phone Remote Control out of the box. Switch to `gemini` only if you specifically want `@google/gemini-cli` with an API key or Vertex AI.
+> **Use `AGENT_CLI=agy` (default).** Almost everyone is better off sticking with **`agy`** — it is actively soak-tested on Unraid, works with personal Google AI Pro/Ultra accounts and API keys, and includes browser/phone Remote Control. **`AGENT_CLI=gemini` (`@google/gemini-cli`) is fully experimental and untested**; treat it as unsupported unless you specifically want to experiment with it.
 
-| | `AGENT_CLI=agy` (default) | `AGENT_CLI=gemini` |
+| | `AGENT_CLI=agy` (default — recommended) | `AGENT_CLI=gemini` (experimental / untested) |
 |---|---|---|
 | **CLI** | [Antigravity CLI](https://antigravity.google) (`agy`) | [Gemini CLI](https://github.com/google-gemini/gemini-cli) (`@google/gemini-cli`) |
 | **Best for** | **Google AI Pro / Ultra** consumer sign-in & API keys | `GEMINI_API_KEY`, **Vertex AI**, or **Enterprise Code Assist** |
@@ -112,7 +112,7 @@ To keep plenty of room below Antigravity's **24,000-byte** per-file rule cap, th
 
 | Variable | Default | Description |
 |---|---|---|
-| `AGENT_CLI` | `agy` | Active CLI: `agy` (default) or `gemini` |
+| `AGENT_CLI` | `agy` | Active CLI: `agy` (default, recommended for almost everyone) or `gemini` (experimental and untested) |
 | `REMOTE_CONTROL` | `true` | Auto-start Antigravity Remote Control (`https://antigravity.google.com`). Applies to `AGENT_CLI=agy` |
 | `REMOTE_CONTROL_NAME` | container hostname | Persistent instance name shown in `https://antigravity.google.com` (daemon mode). `off` disables Remote Control |
 | `REMOTE_CONTROL_MODE` | `daemon` | `daemon` (persistent named instance via `agy remote-control start --name`) or `interactive` / `attach` (live `tmux` mirror via `agy --remote-control`, appends random words per restart) |

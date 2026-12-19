@@ -44,13 +44,20 @@ jobs:
               assert os.path.isfile(rel), f"ca_profile.xml: icon path {rel} not found in repo"
           print("ca_profile.xml OK")
 
-          # 2. Validate templates/ XMLs and verify root unraid-template*.xml stay byte-identical.
-          pairs = [
-              ("templates/gemini-unraid-manager.xml", "unraid-template.xml"),
-              ("templates/gemini-unraid-manager-guardian.xml", "unraid-template-guardian.xml"),
+          # 2. Validate templates/ XMLs and verify no duplicate <Container> XMLs exist outside templates/.
+          templates = [
+              "templates/gemini-unraid-manager.xml",
+              "templates/gemini-unraid-manager-guardian.xml",
           ]
-          for tpl, mirror in pairs:
-              assert open(tpl, "rb").read() == open(mirror, "rb").read(), f"{tpl} and {mirror} are out of sync"
+          found_xmls = []
+          for dirpath, dirnames, filenames in os.walk("."):
+              dirnames[:] = [d for d in dirnames if d != ".git"]
+              for fn in filenames:
+                  if fn.endswith(".xml"):
+                      found_xmls.append(os.path.relpath(os.path.join(dirpath, fn), ".").replace("\\", "/"))
+          expected_xmls = sorted(["ca_profile.xml"] + templates)
+          assert sorted(found_xmls) == expected_xmls, f"Unexpected XML layout (CA scans recursively): {sorted(found_xmls)} != {expected_xmls}"
+          for tpl in templates:
               root = ET.parse(tpl).getroot()
               for req in ("Name", "Repository", "Registry", "Overview", "Category", "Icon", "Support", "Project", "License", "TemplateURL"):
                   val = (root.findtext(req) or "").strip()
@@ -63,7 +70,7 @@ jobs:
               if icon.startswith("https://raw.githubusercontent.com/bentrop/gemini-unraid-manager/main/"):
                   rel = icon.split("/main/", 1)[1]
                   assert os.path.isfile(rel), f"{tpl}: icon path {rel} not found in repo"
-          print("XML templates & mirrors OK")
+          print("XML templates & CA layout OK")
 
           # 2. Validate shipped agy/settings.json against Antigravity schema rules.
           with open("agy/settings.json", encoding="utf-8") as f:

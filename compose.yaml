@@ -4,8 +4,8 @@
 #   1. Docker tab -> Compose -> Add New Stack -> name it "gemini-unraid-manager"
 #   2. Paste this file into the Compose File editor
 #   3. Adjust appdata paths if yours is not /mnt/user/appdata (e.g. /mnt/cache/appdata)
-#   4. Choose AGENT_CLI: "agy" (Antigravity CLI, default for Google AI Pro/Ultra)
-#      or "gemini" (@google/gemini-cli for GEMINI_API_KEY / Vertex AI / Enterprise)
+#   4. Leave AGENT_CLI: "agy" (Antigravity CLI — default & recommended for almost
+#      everyone; "gemini" / @google/gemini-cli is experimental and untested)
 #   5. Click "Compose Up", then click gemini-unraid-manager -> Console to sign in once
 #   6. Control from https://antigravity.google.com (desktop/phone), Console, or SSH
 #

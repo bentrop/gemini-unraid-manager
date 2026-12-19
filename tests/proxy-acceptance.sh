@@ -1,7 +1,7 @@
 #!/bin/bash
 # tests/proxy-acceptance.sh <manager-image>
 #
-# Starts the guardian exactly as unraid-template-guardian.xml configures it
+# Starts the guardian exactly as templates/gemini-unraid-manager-guardian.xml configures it
 # (network, privileged, extra parameters, post arguments, every variable and
 # path), with the image under test, and checks against a real Docker daemon:
 #   - the guardian creates both sockets, reports healthy, runs its Docker
@@ -20,7 +20,7 @@ set -uo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 IMAGE=${1:?usage: proxy-acceptance.sh <manager-image>}
-TPL="$ROOT/unraid-template-guardian.xml"
+TPL="$ROOT/templates/gemini-unraid-manager-guardian.xml"
 RAW=/var/run/docker.sock
 GUARDIAN=gum-acc-guardian
 TARGET=gum-acc-target

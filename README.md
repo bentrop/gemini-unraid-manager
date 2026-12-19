@@ -4,7 +4,9 @@
 
 <h1 align="center">Gemini Unraid Manager</h1>
 
-A **community container for Unraid** running Google's [Antigravity CLI (`agy`)](https://antigravity.google) or [Gemini CLI (`gemini`)](https://github.com/google-gemini/gemini-cli) as an interactive **Unraid system administrator** - reachable from your **browser or phone** ([antigravity.google.com](https://antigravity.google.com)), the **Unraid web console**, or **SSH**. Switch CLIs anytime via `AGENT_CLI=agy|gemini`. **If you are not sure which one to choose, stick with the default `agy`** (works with personal Google AI Pro / Ultra accounts and includes browser/phone Remote Control), `gemini` CLI has undergone limited testing only and should be considered experimental.
+A **community container for Unraid** running Google's [Antigravity CLI (`agy`)](https://antigravity.google) as an interactive **Unraid system administrator** — reachable from your **browser or phone** ([antigravity.google.com](https://antigravity.google.com)), the **Unraid web console**, or **SSH**.
+
+> **CLI choice (`AGENT_CLI`):** **Stick with the default `agy`** — it is what almost everyone should use (works with personal Google AI Pro / Ultra accounts, API keys, and browser/phone Remote Control). An optional `AGENT_CLI=gemini` mode ([`@google/gemini-cli`](https://github.com/google-gemini/gemini-cli)) is included in the image, but it is **fully experimental and untested**; use it only if you explicitly want to experiment with it.
 
 Ported from [mygrexit/claude-unraid-manager](https://github.com/mygrexit/claude-unraid-manager) (socket proxy design and initial version by drxen00).
 
@@ -24,15 +26,33 @@ Ported from [mygrexit/claude-unraid-manager](https://github.com/mygrexit/claude-
 
 ## Install on Unraid
 
-### Option A: Unraid XML Templates (Community Applications layout)
+Choose **Guardian mode (recommended default)** for a strict safety boundary, or **Without Guardian (full access)** if you explicitly want full Docker and `host ...` root access.
 
-1. Install **`gemini-unraid-manager-guardian`** from [templates/gemini-unraid-manager-guardian.xml](templates/gemini-unraid-manager-guardian.xml), enable **Autostart**, and drag it **above** `gemini-unraid-manager` in the Docker tab.
-2. Install **`gemini-unraid-manager`** from [templates/gemini-unraid-manager.xml](templates/gemini-unraid-manager.xml). Adjust the two appdata paths if yours is not `/mnt/user/appdata`.
+### With Guardian Mode (Recommended Default)
 
-### Option B: Unraid Compose Manager Plus
+Two containers run from the same image: `gemini-unraid-manager-guardian` holds the Docker socket and exposes a restricted proxy + read-only `host-status` + syslog audit sink, while `gemini-unraid-manager` never touches the raw Docker socket.
 
-1. **Docker** tab → **Compose** → **Add New Stack** → name it `gemini-unraid-manager`.
-2. Paste [compose.yaml](compose.yaml) (includes both guardian and manager, safe read-only defaults, `AUDIT_LOG=true`, and resource limits), adjust `TZ` / appdata paths, click **Save Changes** → **Compose Up**.
+- **Community Applications (Apps tab) / Unraid XML Templates:**
+  1. Install **`gemini-unraid-manager-guardian`** first (from **Apps**, or via [templates/gemini-unraid-manager-guardian.xml](templates/gemini-unraid-manager-guardian.xml)). Leave all defaults, click **Apply**, enable **Autostart**, and drag it **above** `gemini-unraid-manager` in the Docker tab so it starts first.
+  2. Install **`gemini-unraid-manager`** (from **Apps**, or via [templates/gemini-unraid-manager.xml](templates/gemini-unraid-manager.xml)). Adjust the two appdata paths if yours is not `/mnt/user/appdata`, leave `AGENT_CLI=agy`, and click **Apply**.
+- **Unraid Compose Manager Plus:**
+  1. **Docker** tab → **Compose** → **Add New Stack** → name it `gemini-unraid-manager`.
+  2. Paste [compose.yaml](compose.yaml) (includes both guardian and manager with safe defaults), adjust `TZ` / appdata paths, click **Save Changes** → **Compose Up**.
+
+### Without Guardian Mode (Full Access / Raw Docker Socket — Opt-In)
+
+Gives the agent the raw Docker socket and `host ...` commands as **root on Unraid** (`gemini-guard` still reduces accidents, but it is not a security boundary).
+
+- **Community Applications (Apps tab) / Unraid XML Template:**
+  1. **Skip** installing `gemini-unraid-manager-guardian`.
+  2. Install **`gemini-unraid-manager`**. In the template editor:
+     - **Remove** the **Guardian** path (`/var/run/gemini-guardian` → `/run/guardian`).
+     - Click **Add another Path** and map `/var/run/docker.sock` → `/var/run/docker.sock` (**Read/Write**).
+     - *(Optional — enables Antigravity `Auto` mode with fewer routine prompts while keeping all `gemini-guard` blocks and force-asks intact)* Switch to **Advanced View** and append `--security-opt seccomp=unconfined --security-opt systempaths=unconfined` to **Extra Parameters**.
+  3. Click **Apply**.
+- **Unraid Compose Manager Plus:**
+  1. Paste [compose.yaml](compose.yaml), **remove** the `gemini-unraid-manager-guardian` service and `depends_on`, replace `/var/run/gemini-guardian:/run/guardian:ro` with `/var/run/docker.sock:/var/run/docker.sock:rw`, and optionally add `security_opt: [seccomp=unconfined, systempaths=unconfined]`.
+  2. Click **Save Changes** → **Compose Up**.
 
 ---
 

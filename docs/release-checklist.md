@@ -11,11 +11,11 @@ Run through this checklist before tagging any release (`vX.Y.Z`, `vX.Y.Z-rc.N`, 
    - Confirm no private hostnames, share names, custom rule paths, or private repos appear anywhere in the repo.
 4. **Update changelog, templates & docs:**
    - Add release notes to `CHANGELOG.md`.
-   - Update `<Changes>` in `templates/gemini-unraid-manager.xml` and `templates/gemini-unraid-manager-guardian.xml`, and sync root `unraid-template*.xml` to match byte-for-byte.
+   - Update `<Changes>` in `templates/gemini-unraid-manager.xml` and `templates/gemini-unraid-manager-guardian.xml`.
    - Keep `README.md`, `docs/getting-started.md`, `docs/usage.md`, and `docs/security.md` aligned with shipped defaults and `--help` output.
 5. **Run static checks & unit tests, then verify `main` CI green BEFORE tagging:**
    - `shellcheck` across all scripts (0 warnings).
-   - Validate `ca_profile.xml`, `templates/*.xml` (and sync with root `unraid-template*.xml`), `agy/settings.json` (including RE2 regexes), `agy/hooks.json`, and `skills/*/SKILL.md`.
+   - Validate `ca_profile.xml`, `templates/*.xml` (and verify no duplicate XML files exist outside `templates/`), `agy/settings.json` (including RE2 regexes), `agy/hooks.json`, and `skills/*/SKILL.md`.
    - Run `bash tests/run.sh` (including guard red-team, redirect, credential, audit, upgrade-path, and allowlist-fuzz tests).
    - Push `main` and confirm all CI jobs (`test`, `build` including smoke + `tests/proxy-acceptance.sh`) pass.
 6. **Tag, publish & verify:**
