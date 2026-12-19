@@ -4,13 +4,15 @@
 
 <h1 align="center">Gemini Unraid Manager</h1>
 
-A **community container for Unraid** running Google's [Antigravity CLI (`agy`)](https://antigravity.google) as an interactive **Unraid system administrator** — reachable from your **browser or phone** ([antigravity.google.com](https://antigravity.google.com)), the **Unraid web console**, or **SSH**.
+Your AI **Unraid system administrator** — inspect pools, SMART health, Docker stacks, container logs, VMs, and shares, troubleshoot issues, and manage containers right from your **browser or phone** ([antigravity.google.com](https://antigravity.google.com)), the **Unraid web console**, or **SSH**.
 
-> **CLI choice (`AGENT_CLI`):** **Stick with the default `agy`** — it is what almost everyone should use (works with personal Google AI Pro / Ultra accounts, API keys, and browser/phone Remote Control). An optional `AGENT_CLI=gemini` mode ([`@google/gemini-cli`](https://github.com/google-gemini/gemini-cli)) is included in the image, but it is **fully experimental and untested**; use it only if you explicitly want to experiment with it.
+Powered by Google's [Antigravity CLI (`agy`)](https://antigravity.google) (default and recommended for almost everyone — works with personal Google AI Pro / Ultra accounts, Gemini API keys, and Vertex AI). Scans your server on startup so it knows your exact layout, asks before making changes, enforces built-in safety guardrails (`gemini-guard`), and records a secret-redacted audit log.
+
+> **CLI choice (`AGENT_CLI`):** **Stick with the default `agy`.** An optional `AGENT_CLI=gemini` mode ([`@google/gemini-cli`](https://github.com/google-gemini/gemini-cli)) is included in the image, but it is **fully experimental and untested**; use it only if you explicitly want to experiment with it.
 
 Ported from [mygrexit/claude-unraid-manager](https://github.com/mygrexit/claude-unraid-manager) (socket proxy design and initial version by drxen00).
 
-> ⚠️ **For experienced Unraid users only.** An AI agent on your server can do serious damage. If you would not run the same commands yourself on the Unraid CLI, stop here. Keep backups, read every approval prompt, and review [docs/security.md](docs/security.md).
+> ⚠️ **For experienced Unraid users only.** Read and understand every command before approving it, keep backups, and review [docs/security.md](docs/security.md).
 
 ---
 
