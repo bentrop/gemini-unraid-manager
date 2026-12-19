@@ -11,7 +11,7 @@
   <Project>https://github.com/bentrop/gemini-unraid-manager</Project>
   <ReadMe>https://github.com/bentrop/gemini-unraid-manager/blob/main/docs/security.md#guardian</ReadMe>
   <License>MIT</License>
-  <Overview>Security companion for `gemini-unraid-manager`. Holds the Docker socket and exposes a restricted proxy, a read-only host health scanner (`host-status`), and a tamper-evident Unraid syslog audit sink — so the AI agent never gets raw root access to your server. Same Docker image, updated together with the manager.
+  <Overview>Companion container for `gemini-unraid-manager`. Holds the Docker socket and exposes a restricted proxy, a read-only host health scanner (`host-status`), and an Unraid syslog audit sink - so the agent never gets raw root access to your server. Same Docker image, updated together with the manager.
 
 **What it lets the agent do**
 - Docker: list containers and images, read logs and stats, start, stop, restart. Everything else is refused: container inspect (shows passwords/env vars), exec, create, remove, pull, and the rest.
