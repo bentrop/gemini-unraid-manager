@@ -11,9 +11,11 @@
   <Project>https://github.com/bentrop/gemini-unraid-manager</Project>
   <ReadMe>https://github.com/bentrop/gemini-unraid-manager#readme</ReadMe>
   <License>MIT</License>
-  <Overview>**Unofficial community app — for experienced Unraid users only.** An AI agent on your server can do serious damage. If you would not do the same work yourself on the Unraid command line, do not install this. Keep backups.
+  <Overview>Your AI Unraid system administrator — inspect pools, SMART health, Docker stacks, container logs, VMs, and shares, troubleshoot issues, and manage containers right from your browser, phone (https://antigravity.google.com), the Unraid web console, or SSH.
 
-Runs Google's Antigravity CLI (`agy`, default and strongly recommended for almost everyone) as an interactive Unraid administrator from your browser or phone (https://antigravity.google.com), the Unraid web console, or SSH. An optional `AGENT_CLI=gemini` mode (`@google/gemini-cli`) is also included, but it is experimental and untested — stick with `agy` unless you specifically need to experiment with it. It asks before it acts, as long as you keep permission prompts on and read them.
+Powered by Google's Antigravity CLI (`agy`, default and recommended for almost everyone — works with personal Google AI Pro/Ultra sign-in, Gemini API keys, or Vertex AI). Scans your server on start so it knows your exact layout, asks before making changes, enforces built-in safety guardrails (`gemini-guard`), and records a secret-redacted audit log.
+
+**Note:** For experienced Unraid users who read and understand the commands they approve — keep backups. An optional `AGENT_CLI=gemini` mode (`@google/gemini-cli`) is included, but it is experimental and untested; stick with `agy`.
 
 **What it does**
 - Scans your server on start (pools, array, SMART, disk/flash usage, containers, VMs, plugins, shares, network) and writes GEMINI.md + ENVIRONMENT.md so the agent knows your system.
